@@ -17,3 +17,9 @@ Paused new work under UADS §0. The five-hour window had 55% remaining and reset
 Resume by reconciling H-02 against the completed UADS quality run 43732772209, then continue H-03 and revisit H-04. H-05 awaits capability, registration, consent, implementation, and runtime verification. Keep this checkpoint local until the §8 build gate permits a push to testing, which triggers a production web export.
 
 The 30 November request clarified that H-05 owns the backend at `harmony.xcenter.it` and uses `/api/account/callback`. H-03 and H-05 progressed in the same batch to prepare the existing web shell for account settings and install entry. No application build was started because independent implementation remains under §8.
+
+## Usage checkpoint — 30 November 2026
+
+UADS §0 pauses new work at 8% remaining in the five-hour window, resetting at 22:30 CET on 30 November. Weekly usage is 28% remaining and resets at 12:07 CET on 3 December. Local commits 5fb2940, d787785 and 0a2f08f carry the account service, deployment unit and PWA install test. Backend integration test, eight web tests, dependency audit and manifest validation passed. The HTTPS health probe passed. The live login and permissions are unverified.
+
+Resume by confirming the registered callback and adding proof-bound native pickup for the existing SwiftUI clients, then implement safe record merge and continue the earlier onboarding, screenshot, and release-note work. Reconcile §8 before the next production export or push. The configured testing push triggers an application build, so these commits are preserved locally.
