@@ -555,11 +555,11 @@
     "sections": [
       43
     ],
-    "applicability": "Harmony has no authenticated backend operations.",
+    "applicability": "Applies when the optional Harmony account service is configured.",
     "priority": "mandatory",
-    "verification": "Assess whether Harmony runs authenticated backend operations",
+    "verification": "Test origin, OAuth transaction binding, issuer subject, permission scope and account isolation.",
     "evidence": [
-      "docs/ARCHITECTURE.md"
+      "docs/features/XCENTER_ACCOUNT.md"
     ],
     "check": "manual or recorded CI evidence",
     "dependencies": [],

@@ -27,6 +27,9 @@ jobs:
       - run: python -m pip check
       - run: python scripts/validate-uads.py
       - run: node --test --experimental-test-coverage web/tests/*.test.mjs
+      - run: npm ci --prefix backend --ignore-scripts
+      - run: npm audit --prefix backend --omit=dev
+      - run: npm test --prefix backend
       - run: node web/build.mjs --production
       - run: python scripts/check-web-export.py
   swift:

@@ -31,7 +31,8 @@
     "sampleData": "test-fixtures-only",
     "animations": "partial",
     "plugins": "provider interfaces",
-    "peerToPeer": "missing"
+    "peerToPeer": "missing",
+    "xcenterAccount": "web implementation pending live validation; native pending"
   },
   "distribution": {
     "web": "https://harmony.xcenter.it/",
@@ -272,9 +273,9 @@
     },
     {
       "id": "UADS-SEC-001",
-      "applicability": "not-applicable",
-      "status": "not-applicable",
-      "rationale": "Harmony has no authenticated backend operations.",
+      "applicability": "required",
+      "status": "pending",
+      "rationale": "The optional X-Center ID backend brokers authenticated account operations.",
       "evidence": []
     },
     {

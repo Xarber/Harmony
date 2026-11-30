@@ -13,3 +13,5 @@ Use `node --test web/tests/*.test.mjs` for domain checks. To include the browser
 SwiftUI remains the native Apple implementation because it already provides AVFoundation, MediaPlayer and iOS lifecycle integration. The PWA provides browser access on Android and other desktop platforms. Evaluate Expo and React Native when there is a requirement for an Android native package, sustained background audio or tighter OS integration. React Native macOS/Windows, Tauri and Electron were considered as ways to reach more desktop users. The current browser version provides that reach without duplicating the existing Mac player or introducing a second desktop runtime.
 
 Remaining gaps include embedded tag and artwork editing on web, full audio backup, cross-device sync and physical phone installation tests. See [validation](reports/2026-11-13-uads.md).
+
+The landing page offers **Install web app** when the browser supplies a native prompt. Safari and other browsers without the event show the manual installation guidance. Standalone launches suppress both controls. This behavior still needs real installation checks across the supported browser and device matrix.

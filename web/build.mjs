@@ -15,7 +15,7 @@ if (publicURL.protocol !== 'https:' || publicURL.username || publicURL.password 
 }
 const commit = process.env.HARMONY_COMMIT || null;
 if (commit !== null && !/^[0-9a-f]{40}$/.test(commit)) throw new Error('HARMONY_COMMIT must be a full Git SHA.');
-await writeFile(join(out, 'app/config.js'), `export const config = Object.freeze(${JSON.stringify({production, publicURL:publicURL.origin, sourceURL:'https://github.com/Xarber/Harmony'})});\n`);
+await writeFile(join(out, 'app/config.js'), `export const config = Object.freeze(${JSON.stringify({production, accountEnabled: process.env.HARMONY_ACCOUNT_ENABLED === '1', publicURL:publicURL.origin, sourceURL:'https://github.com/Xarber/Harmony'})});\n`);
 
 const landing = (await readFile(join(root, 'index.html'), 'utf8')).replace('content="/assets/icon-512.png"', `content="${publicURL.origin}/assets/icon-512.png"`);
 const app = await readFile(join(root, 'app/index.html'), 'utf8');

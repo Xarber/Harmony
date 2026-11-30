@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+import test from 'node:test';
+import {createAccountServer} from './server.js';
+
+test('binds account data and file writes to a consumed issuer session', async t => {
+  const origin = 'https://harmony.xcenter.it';
+  const calls = [];
+  let nextSubject = 'first';
+  const server = createAccountServer({
+    origin, clientID: 'test-client',
+    authorize: tx => 'https://id.xcenter.it/auth?state=' + tx.state,
+    exchange: async (_, tx) => ({
+      sub: nextSubject, name: 'Test user', scopes: tx.scopes.split(' '),
+      expiresIn: 300, accessToken: 'provider-token'
+    }),
+    upstream: async (url, options) => {
+      calls.push({url, ...options});
+      return Response.json({revision:1,data:{theme:'dark'}});
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const get = (path, options) => fetch(base + '/api/account' + path, {redirect:'manual', ...options});
+  const post = (path, data, cookie, method = 'POST', extra = {}) => get(path, {
+    method, headers: {Origin: origin, 'Content-Type':'application/json', ...(cookie ? {Cookie:cookie} : {}), ...extra},
+    body:JSON.stringify(data)
+  });
+  async function start(files, session) {
+    const result = await post('/start', {files}, session);
+    assert.equal(result.status, 200);
+    const state = new URL((await result.json()).location).searchParams.get('state');
+    return {state, cookie: result.headers.getSetCookie()[0].split(';')[0]};
+  }
+  const callback = (tx, state = tx.state, session = '') => get('/callback?code=test&state=' + state, {
+    headers: {Cookie: [tx.cookie, session].filter(Boolean).join('; ')}
+  });
+  const sessionFrom = result => result.headers.getSetCookie().find(value => value.startsWith('__Host-harmony-session')).split(';')[0];
+
+  assert.equal((await get('/sync/settings')).status, 401);
+  assert.equal((await get('/start', {method:'POST'})).status, 403);
+  const tx = await start(false);
+  assert.match((await callback(tx,'wrong')).headers.get('location'), /failed$/);
+  const connected = await callback(tx);
+  assert.match(connected.headers.get('location'), /connected$/);
+  const session = sessionFrom(connected);
+  assert.match((await callback(tx)).headers.get('location'), /failed$/);
+  assert.equal((await post('/files', {name:'track.wav',content:'YQ=='}, session)).status, 403);
+  assert.equal((await post('/sync/settings', {theme:'dark'}, session, 'PUT')).status, 428);
+  assert.equal((await post('/sync/settings', {theme:'dark'}, session, 'PUT', {'If-Match':'"0"'})).status, 200);
+  assert.deepEqual(JSON.parse(calls[0].body), {data:{theme:'dark'},public:false});
+  assert.equal(calls[0].headers.Authorization,'Bearer provider-token');
+
+  const wrongAccount = await start(true,session);
+  nextSubject = 'another';
+  assert.match((await callback(wrongAccount,wrongAccount.state,session)).headers.get('location'), /failed$/);
+  nextSubject = 'first';
+  const files = await start(true,session);
+  const allowed = sessionFrom(await callback(files,files.state,session));
+  assert.equal((await get('/sync/settings',{headers:{Cookie:session}})).status, 401);
+  assert.equal((await post('/files',{name:'../track.wav',content:'YQ=='},allowed)).status, 400);
+  assert.equal((await post('/files',{name:'track.wav',content:'YQ=='},allowed)).status, 200);
+  assert.equal(calls.at(-1).url,'https://id.xcenter.it/v1/files');
+  assert.deepEqual(JSON.parse(calls.at(-1).body),{name:'track.wav',content:'YQ=='});
+  await post('/logout',{},allowed);
+  assert.equal((await get('/sync/settings',{headers:{Cookie:allowed}})).status, 401);
+});

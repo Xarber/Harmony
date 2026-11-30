@@ -4,11 +4,17 @@ import {LocalPlayer} from './player.js';
 import {VERSION,BUILD,clock,parseList,candidates,parseLRC,activeLyric,validateIdeas} from './domain.js';
 import {icon,hydrateIcons} from './icons.js';
 import {config} from './config.js';
+import {accountRequest,startAccount,saveAccountFile} from './account.js';
+import {configureInstallation} from './installation.js';
 import {configureNavigation} from './navigation.js';
 const $=selector=>document.querySelector(selector);
+configureInstallation($('#install-web-app'), $('#install-web-note'));
 const qa=!config.production && new URLSearchParams(location.search).get('qa')==='1';
 const db=new LibraryDB(qa?'harmony-web-qa-v1':'harmony-web-v1');
 const player=new LocalPlayer(db);
+let account = null;
+const remoteRevisions = new Map();
+const themeKey = 'harmony-theme';
 let tracks=[],playlists=[],view='library',query='',currentPlaylist=null,preview=[],lyricTrack=null,lyricLines=[],lastLyric=-1,developerUntil=0,taps=0,importing=false,dirty=false;
 function node(tag,text='',className=''){const value=document.createElement(tag);value.textContent=text;if(className)value.className=className;return value;}
 function button(label,name,action,className=''){const value=node('button','',className);value.type='button';value.setAttribute('aria-label',label);if(name)value.append(icon(name));else value.textContent=label;value.onclick=()=>safe(action);return value;}
@@ -36,7 +42,12 @@ function renderTracks(list){list.replaceChildren();const filtered=tracks.filter(
  for(const track of filtered)list.append(trackRow(track,filtered.map(t=>t.id)));
 }
 function trackRow(track,ids){const row=node('div','','track-row');const play=button(`Play ${track.title}`,null,()=>player.start(ids,ids.indexOf(track.id)),'track-main');play.replaceChildren();const art=node('div','','small-cover');art.append(icon('wave'));const info=node('span','','track-info');info.append(node('strong',track.title),node('span',`${track.artist||'Unknown artist'}${track.album?' · '+track.album:''}`));play.append(art,info);row.append(play,node('span',clock(track.duration),'duration'));
- const actions=node('div','','track-actions');const favorite=button(track.favorite?'Remove favorite':'Favorite','heart',async()=>{track.favorite=!track.favorite;await db.put('tracks',track);await reload();});favorite.setAttribute('aria-pressed',String(track.favorite));actions.append(favorite,button('Edit metadata and lyrics','edit',()=>editTrack(track)),button('Export audio','download',async()=>{const file=await db.get('files',track.id);if(!file?.blob)throw Error('Audio is unavailable.');download(file.blob,track.filename); }));row.append(actions);return row;
+ const actions=node('div','','track-actions');const favorite=button(track.favorite?'Remove favorite':'Favorite','heart',async()=>{track.favorite=!track.favorite;await db.put('tracks',track);await reload();});favorite.setAttribute('aria-pressed',String(track.favorite));actions.append(favorite,button('Edit metadata and lyrics','edit',()=>editTrack(track)),button('Export audio','download',async()=>{const file=await db.get('files',track.id);if(!file?.blob)throw Error('Audio is unavailable.');download(file.blob,track.filename); }));if (account?.files) actions.append(button('Save audio to X-Center Files','plus',async()=>{
+   const file = await db.get('files', track.id);
+   if (!file?.blob) throw Error('Audio is unavailable.');
+   await saveAccountFile(file.blob, track.filename);
+   message('Saved to the root of X-Center Files.');
+ }));row.append(actions);return row;
 }
 function editTrack(track){const form=$('#edit-form');for(const field of ['id','title','artist','album','lyrics'])form.elements[field].value=track[field]??'';dirty=false;$('#editor').showModal();}
 $('#edit-form').oninput=()=>{dirty=true;};
@@ -58,7 +69,63 @@ function reviewPlaylist(){preview=parseList($('#playlist-form').elements.entries
 $('#preview-button').onclick=()=>safe(reviewPlaylist);
 $('#playlist-form').oninput=event=>{dirty=true;if(event.target.name==='entries'){preview=[];$('#playlist-preview').replaceChildren();}};
 $('#playlist-form').onsubmit=event=>{event.preventDefault();safe(async()=>{if(!preview.length&&event.target.elements.entries.value.trim()){reviewPlaylist();message('Review the suggested matches, then save again.');return;}const name=event.target.elements.name.value.trim();if(!name)throw Error('Enter a playlist name.');await db.put('playlists',{id:crypto.randomUUID(),name,entries:preview});dirty=false;$('#playlist-dialog').close();await reload();message('Playlist saved. Track order and missing entries were preserved.');});};
+function renderAccount(content) {
+ const section = card('X-Center ID', account?.signedIn
+   ? `Connected as ${account.name}.`
+   : 'Connect to save copies of selected data to your account.');
+ const actions = node('div','','toolbar');
+ section.append(actions);
+ if (!account?.signedIn) {
+   actions.append(button('Sign in with X-Center ID',null,()=>startAccount()));
+ } else {
+   if (!account.files) actions.append(button('Enable X-Center Files',null,()=>startAccount(true)));
+   const dashboard = node('a','Manage account and data','button');
+   dashboard.href = 'https://id.xcenter.it/';
+   actions.append(dashboard, button('Sign out',null,async()=>{
+     account = await accountRequest('/logout',{method:'POST'});
+     remoteRevisions.clear();
+     render();
+   }));
+   const copies = card('Account copies','Choose which settings or library records to send. Audio files are saved individually.');
+   const syncActions = node('div','','toolbar');
+   copies.append(syncActions);
+   for (const category of ['settings','records']) {
+     const path = '/sync/' + category;
+     syncActions.append(button('Read account ' + category,null,async()=>{
+       const record = await accountRequest(path);
+       remoteRevisions.set(category,record?.revision ?? 0);
+       if (!record) return message('No account copy exists yet.');
+       if (category === 'settings') {
+         const theme = record.data?.theme;
+         if (!['system','light','dark'].includes(theme)) throw Error('Account appearance settings are invalid.');
+         localStorage.setItem(themeKey,theme);
+         document.documentElement.dataset.theme = theme;
+         render();
+       } else {
+         download(JSON.stringify(record.data,null,2),'Harmony-account-library.json');
+       }
+       message('Read the account copy.');
+     }));
+     syncActions.append(button('Save ' + category + ' to account',null,async()=>{
+       const revision = remoteRevisions.get(category);
+       if (revision === undefined) {
+         const current = await accountRequest(path);
+         if (current) throw Error('Read the account copy before replacing it.');
+       }
+       const data = category === 'settings'
+         ? {schemaVersion:1,theme:localStorage.getItem(themeKey) || 'system'}
+         : {schemaVersion:1,tracks,playlists};
+       await accountRequest(path,{method:'PUT',data,revision:revision ?? 0});
+       remoteRevisions.delete(category);
+       message('Saved a private account copy.');
+     }));
+   }
+   section.append(copies);
+ }
+ content.append(section);
+}
 function renderSettings(content){
+ if (account) renderAccount(content);
  const appearance=card('Make it yours','Choose an appearance that feels at home.');const select=node('select');select.setAttribute('aria-label','Appearance');for(const name of ['system','light','dark'])select.append(new Option(name[0].toUpperCase()+name.slice(1),name));select.value=localStorage.getItem('harmony-theme')||'system';select.onchange=()=>{document.documentElement.dataset.theme=select.value;localStorage.setItem('harmony-theme',select.value);};appearance.append(select);content.append(appearance);
  const privacy=card('Your library stays here','Audio and metadata are stored in this browser’s IndexedDB. Nothing is uploaded. Browser storage can be cleared by the browser or operating system; keep your original files and exports.');privacy.append(button('Request persistent storage','shield',async()=>message(await navigator.storage?.persist?.()?'Persistent storage granted. Keep original files as a backup.':'This browser did not grant persistent storage. Keep original files as a backup.')));content.append(privacy);
  const portability=card('Take your collection with you','Export metadata and playlists. Audio is exported separately from each song’s download button.');portability.append(button('Export library metadata','download',()=>download(JSON.stringify({schemaVersion:1,project:'it.xarber.harmony.web',tracks,playlists},null,2),'Harmony-web-library.json')));content.append(portability);
@@ -92,4 +159,17 @@ window.addEventListener('online',()=>message('Connected. Your library remains lo
 try { document.documentElement.dataset.theme = localStorage.getItem('harmony-theme') || 'system'; } catch { /* Use system appearance. */ }
 hydrateIcons();
 configureNavigation();
+if (config.accountEnabled && !qa) {
+ accountRequest().then(result=>{
+   account = result;
+   render();
+   const url = new URL(location.href);
+   const resultCode = url.searchParams.get('account');
+   if (resultCode === 'failed') message('X-Center ID sign-in did not complete.',true);
+   if (resultCode === 'connected' || resultCode === 'failed') {
+     url.searchParams.delete('account');
+     history.replaceState(history.state,'',url);
+   }
+ }).catch(()=>{account = {signedIn:false}; if(view==='settings') render();});
+}
 safe(async()=>{await reload();await player.restore();updatePlayer();await serviceWorker();if(qa)message('Test library · separate browser storage. No production data is used.');});
