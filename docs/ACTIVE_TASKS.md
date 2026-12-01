@@ -23,3 +23,9 @@ The 30 November request clarified that H-05 owns the backend at `harmony.xcenter
 UADS §0 pauses new work at 8% remaining in the five-hour window, resetting at 22:30 CET on 30 November. Weekly usage is 28% remaining and resets at 12:07 CET on 3 December. Local commits 5fb2940, d787785 and 0a2f08f carry the account service, deployment unit and PWA install test. Backend integration test, eight web tests, dependency audit and manifest validation passed. The HTTPS health probe passed. The live login and permissions are unverified.
 
 Resume by confirming the registered callback and adding proof-bound native pickup for the existing SwiftUI clients, then implement safe record merge and continue the earlier onboarding, screenshot, and release-note work. Reconcile §8 before the next production export or push. The configured testing push triggers an application build, so these commits are preserved locally.
+
+## 1 December deployment and usage checkpoint
+
+H-05 remains In Progress. Backend commit d03963a deployed on the X-Center appliance using the existing Node 24 container image. Nginx validated and the first probe returned 404 during reload. A subsequent probe and public HTTPS checks passed. The unsigned session endpoint returns signedIn false, protected sync returns 401, and a callback without state returns to the app. A cookie-aware request reached the issuer sign-in page with the exact callback, S256 and offline_access. Account consent, exchange, authenticated sync and Files still need a signed-in test. Production web export still serves 588e8ec.
+
+Paused under UADS §0 with 8% remaining in the five-hour window. The weekly window was ignored as requested. Resume by running the authorized signed-in smoke test for the callback and permissions, then finish the missing native and record-merge implementation and reconcile the §8 gate before building, pushing and switching the public web export.
