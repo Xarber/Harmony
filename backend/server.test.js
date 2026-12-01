@@ -7,14 +7,25 @@ import {createAccountServer} from './server.js';
 test('binds account data and file writes to a consumed issuer session', async t => {
   const origin = 'https://harmony.xcenter.it';
   const calls = [];
+  let renewals = 0;
+  let remember = false;
   let nextSubject = 'first';
   const server = createAccountServer({
     origin, clientID: 'test-client',
-    authorize: tx => 'https://id.xcenter.it/auth?state=' + tx.state,
+    authorize: tx => {
+      assert.ok(tx.scopes.split(' ').includes('offline_access'));
+      return 'https://id.xcenter.it/auth?state=' + tx.state;
+    },
     exchange: async (_, tx) => ({
       sub: nextSubject, name: 'Test user', scopes: tx.scopes.split(' '),
-      expiresIn: 300, accessToken: 'provider-token'
+      expiresIn: remember ? 30 : 300, accessToken: 'provider-token',
+      refreshToken: remember ? 'refresh-1' : undefined
     }),
+    refresh: async () => {
+      renewals++;
+      await new Promise(resolve => setTimeout(resolve, 10));
+      return {refreshToken:'refresh-2',accessToken:'renewed-token',expiresIn:300};
+    },
     upstream: async (url, options) => {
       calls.push({url, ...options});
       return Response.json({revision:1,data:{theme:'dark'}});
@@ -67,4 +78,11 @@ test('binds account data and file writes to a consumed issuer session', async t 
   assert.deepEqual(JSON.parse(calls.at(-1).body),{name:'track.wav',content:'YQ=='});
   await post('/logout',{},allowed);
   assert.equal((await get('/sync/settings',{headers:{Cookie:allowed}})).status, 401);
+  remember = true;
+  const remembered = await callback(await start(false));
+  const durable = sessionFrom(remembered);
+  assert.match(remembered.headers.getSetCookie().at(-1), /Max-Age=1209600/);
+  const responses = await Promise.all([get('',{headers:{Cookie:durable}}), get('',{headers:{Cookie:durable}})]);
+  assert.equal(renewals, 1);
+  assert.equal((await responses[0].json()).signedIn, true);
 });

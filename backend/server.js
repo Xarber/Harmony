@@ -7,6 +7,7 @@ import * as oidc from 'openid-client';
 const issuer = 'https://id.xcenter.it';
 const callbackPath = '/api/account/callback';
 const transactionCookie = '__Host-harmony-transaction';
+const idleSeconds = 14 * 24 * 60 * 60;
 const sessionCookie = '__Host-harmony-session';
 const opaque = () => randomBytes(32).toString('base64url');
 const cookie = (name, value, seconds) =>
@@ -40,7 +41,7 @@ async function readJSON(request, maximum) {
   }
 }
 
-export function createAccountServer({origin, clientID, authorize, exchange, upstream = fetch}) {
+export function createAccountServer({origin, clientID, authorize, exchange, refresh, upstream = fetch}) {
   const transactions = new Map();
   const sessions = new Map();
   const cleanup = () => {
@@ -86,7 +87,7 @@ export function createAccountServer({origin, clientID, authorize, exchange, upst
         const transaction = {
           expires: Date.now() + 600_000,
           state: oidc.randomState(), nonce: oidc.randomNonce(), verifier: oidc.randomPKCECodeVerifier(),
-          scopes: files ? 'openid profile app_data files_write' : 'openid profile app_data',
+          scopes: files ? 'openid profile app_data files_write offline_access' : 'openid profile app_data offline_access',
           expectedSubject: files ? session.sub : undefined
         };
         const location = await authorize(transaction);
@@ -113,8 +114,9 @@ export function createAccountServer({origin, clientID, authorize, exchange, upst
           if (sessions.size >= 5000) return redirect('/app/?account=failed');
           const newID = opaque();
           sessions.delete(sessionID);
-          sessions.set(newID, {...verified, expires: Date.now() + seconds * 1000});
-          res.setHeader('Set-Cookie', [cookie(transactionCookie, '', 0), cookie(sessionCookie, newID, seconds)]);
+          const lifetime = verified.refreshToken ? idleSeconds : seconds;
+          sessions.set(newID, {...verified, accessExpires: Date.now() + seconds * 1000, expires: Date.now() + lifetime * 1000});
+          res.setHeader('Set-Cookie', [cookie(transactionCookie, '', 0), cookie(sessionCookie, newID, lifetime)]);
           return redirect('/app/?account=connected');
         } catch {
           return redirect('/app/?account=failed');
@@ -128,7 +130,30 @@ export function createAccountServer({origin, clientID, authorize, exchange, upst
       }
 
       if (session?.expires <= Date.now()) sessions.delete(sessionID);
-      const active = sessions.get(sessionID);
+      let active = sessions.get(sessionID);
+      if (active?.refreshToken && refresh && active.accessExpires - Date.now() < 60_000) {
+        const current = active;
+        current.renewal ??= (async () => {
+          try {
+            const renewed = await refresh(current);
+            if (!renewed.refreshToken || !Number.isFinite(renewed.expiresIn) || renewed.expiresIn <= 0) {
+              throw new Error('Invalid renewal.');
+            }
+            if (sessions.get(sessionID) !== current) return;
+            Object.assign(current, renewed, {
+              accessExpires: Date.now() + renewed.expiresIn * 1000,
+              expires: Date.now() + idleSeconds * 1000
+            });
+          } catch {
+            if (sessions.get(sessionID) === current) sessions.delete(sessionID);
+          } finally {
+            delete current.renewal;
+          }
+        })();
+        await current.renewal;
+        active = sessions.get(sessionID);
+        if (active) res.setHeader('Set-Cookie', cookie(sessionCookie, sessionID, idleSeconds));
+      }
       if (req.method === 'GET' && url.pathname === '/api/account') {
         return json(200, active ? {signedIn: true, name: active.name, files: active.scopes.includes('files_write')} : {signedIn: false});
       }
@@ -196,8 +221,13 @@ async function start() {
       redirect_uri: origin + callbackPath, scope: transaction.scopes,
       state: transaction.state, nonce: transaction.nonce, code_challenge_method: 'S256',
       code_challenge: await oidc.calculatePKCECodeChallenge(transaction.verifier),
-      ...(transaction.expectedSubject ? {prompt: 'consent'} : {})
+      prompt: 'consent'
     }),
+    refresh: async session => {
+      const tokens = await oidc.refreshTokenGrant(config, session.refreshToken);
+      return {accessToken: tokens.access_token, refreshToken: tokens.refresh_token,
+        scopes: tokens.scope ? tokens.scope.split(/\s+/) : session.scopes, expiresIn: tokens.expires_in};
+    },
     exchange: async (url, transaction) => {
       const tokens = await oidc.authorizationCodeGrant(config, url, {
         expectedState: transaction.state, expectedNonce: transaction.nonce, pkceCodeVerifier: transaction.verifier
@@ -206,7 +236,7 @@ async function start() {
       const profile = await oidc.fetchUserInfo(config, tokens.access_token, sub);
       const scopes = (tokens.scope ?? 'openid').split(/\s+/);
       return {sub, name: profile.name ?? profile.preferred_username ?? 'X-Center ID',
-        accessToken: tokens.access_token, scopes, expiresIn: tokens.expires_in};
+        accessToken: tokens.access_token, refreshToken: tokens.refresh_token, scopes, expiresIn: tokens.expires_in};
     }
   });
   account.listen(8788, '127.0.0.1');
