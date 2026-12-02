@@ -6,9 +6,9 @@ Order follows the request to check builds, fix any defects and apply the new UAD
 | --- | --- | --- | --- | --- |
 | H-01 | High | Check existing Apple and web builds and repair failures | Verified | Run 43592619392 at `c0d570f`. All five jobs passed. Native checksums and Mach-O platforms were verified. Simulator and physical-device launch checks remain separate. |
 | H-02 | High | Integrate UADS governance, validation and CI | Verified | Prior local checks and GitHub Actions run 43732772209 passed. New requirements remain tracked separately. |
-| H-03 | High | Reconcile applicable product gaps | In Progress | Landing prompt implemented. Verify browser installation at the next eligible export. Onboarding, release notes, authentic screenshots and isolated sample modes remain open. Native distribution remains authorization-gated. |
+| H-03 | High | Reconcile applicable product gaps | In Progress | Landing installation, replayable web and SwiftUI tours, web sample workspace and shared release history are implemented. Capture real browser screens and test the production export. Native screenshots, sample UI, developer release notes and web update announcements remain open. |
 | H-04 | High | Recheck X-Center production reachability | Verified | Public HTTPS health responded on 30 November. The previous timeout’s cause was not established. |
-| H-05 | High | Integrate X-Center ID for settings sync, records, and saving downloaded files to the account’s global files folder | In Progress | Sole account source and exact callback added to the web backend. Node tests pass with an isolated provider. Next implement native browser handoff and record merge, confirm live portal activation, and verify account operations before enabling production. |
+| H-05 | High | Integrate X-Center ID for settings sync, records, and saving downloaded files to the account’s global files folder | In Progress | Sole account provider, exact callback, proof-bound native handoff and web record merge are implemented. Backend 6cbbbb1 is live with d03963a retained for rollback. Public signed-out consent, pending and cancel checks passed. Test a real account and permissions before enabling the public web controls. |
 
 ## Usage checkpoint — 26 November 2026
 
@@ -31,3 +31,5 @@ H-05 remains In Progress. Backend commit d03963a deployed on the X-Center applia
 Paused under UADS §0 with 8% remaining in the five-hour window, resetting at 03:14 CET on 2 December. The weekly window was ignored as requested. Resume by running the authorized signed-in smoke test for the callback and permissions, then finish the missing native and record-merge implementation and reconcile the §8 gate before building, pushing and switching the public web export.
 
 2 December: public account endpoint rechecked. H-05 web metadata merge implemented with an isolated merge test. Native browser pickup and authenticated production verification remain open. Next add the proof-bound native endpoints and SwiftUI account UI, then stage the web export under §8 and test through X-Center ID.
+
+The independent account and onboarding implementation batch is committed through 13b42e5. Under UADS §8, a QA web export is the smallest prerequisite for real screenshots and playback verification. Stage the resulting production export after screenshots and browser validation. Native simulator and device work depend on a working SDK/device or workflow artifact.
