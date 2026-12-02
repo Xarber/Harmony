@@ -4,6 +4,7 @@ import {LocalPlayer} from './player.js';
 import {VERSION,BUILD,clock,parseList,candidates,parseLRC,activeLyric,validateIdeas} from './domain.js';
 import {icon,hydrateIcons} from './icons.js';
 import {config} from './config.js';
+import {planAccountMerge} from './account-records.js';
 import {accountRequest,startAccount,saveAccountFile} from './account.js';
 import {configureInstallation} from './installation.js';
 import {configureNavigation} from './navigation.js';
@@ -39,10 +40,11 @@ function render(){
 }
 function renderTracks(list){list.replaceChildren();const filtered=tracks.filter(t=>(view!=='favorites'||t.favorite)&&[t.title,t.artist,t.album,t.filename].some(value=>value.toLocaleLowerCase().includes(query.toLocaleLowerCase()))).sort((a,b)=>a.title.localeCompare(b.title));
  if(!filtered.length){list.append(empty(tracks.length?'No songs here yet':'Your collection starts here',tracks.length?'Try another search or mark a song as a favorite.':'Import audio from your device. Your originals stay safe, and your browser keeps a private copy for offline listening.'));return;}
- for(const track of filtered)list.append(trackRow(track,filtered.map(t=>t.id)));
+ for(const track of filtered)list.append(trackRow(track,filtered.filter(t=>!t.metadataOnly).map(t=>t.id)));
 }
-function trackRow(track,ids){const row=node('div','','track-row');const play=button(`Play ${track.title}`,null,()=>player.start(ids,ids.indexOf(track.id)),'track-main');play.replaceChildren();const art=node('div','','small-cover');art.append(icon('wave'));const info=node('span','','track-info');info.append(node('strong',track.title),node('span',`${track.artist||'Unknown artist'}${track.album?' · '+track.album:''}`));play.append(art,info);row.append(play,node('span',clock(track.duration),'duration'));
- const actions=node('div','','track-actions');const favorite=button(track.favorite?'Remove favorite':'Favorite','heart',async()=>{track.favorite=!track.favorite;await db.put('tracks',track);await reload();});favorite.setAttribute('aria-pressed',String(track.favorite));actions.append(favorite,button('Edit metadata and lyrics','edit',()=>editTrack(track)),button('Export audio','download',async()=>{const file=await db.get('files',track.id);if(!file?.blob)throw Error('Audio is unavailable.');download(file.blob,track.filename); }));if (account?.files) actions.append(button('Save audio to X-Center Files','plus',async()=>{
+function trackRow(track,ids){const row=node('div','','track-row');const play=button(`Play ${track.title}`,null,()=>player.start(ids,ids.indexOf(track.id)),'track-main');play.disabled = track.metadataOnly === true;play.replaceChildren();const art=node('div','','small-cover');art.append(icon('wave'));const info=node('span','','track-info');info.append(node('strong',track.title),node('span',`${(track.metadataOnly ? 'Import the original file to listen' : track.artist||'Unknown artist')}${track.album?' · '+track.album:''}`));play.append(art,info);row.append(play,node('span',clock(track.duration),'duration'));
+ const actions=node('div','','track-actions');const favorite=button(track.favorite?'Remove favorite':'Favorite','heart',async()=>{track.favorite=!track.favorite;await db.put('tracks',track);await reload();});favorite.setAttribute('aria-pressed',String(track.favorite));actions.append(favorite,button('Edit metadata and lyrics','edit',()=>editTrack(track)),button('Export audio','download',async()=>{const file=await db.get('files',track.id);if(!file?.blob)throw Error('Audio is unavailable.');download(file.blob,track.filename); }));if (track.metadataOnly) actions.querySelector('[aria-label="Export audio"]').hidden = true;
+ if (account?.files && !track.metadataOnly) actions.append(button('Save audio to X-Center Files','plus',async()=>{
    const file = await db.get('files', track.id);
    if (!file?.blob) throw Error('Audio is unavailable.');
    await saveAccountFile(file.blob, track.filename);
@@ -57,10 +59,10 @@ for(const dialog of document.querySelectorAll('dialog'))dialog.addEventListener(
 $('#import-button').onclick=()=>$('#audio-input').click();
 $('#audio-input').onchange=event=>safe(async()=>{if(importing)return;importing=true;$('#import-button').disabled=true;let added=0,duplicates=0;const failures=[];try{for(const file of event.target.files){message(`Importing ${file.name}…`);try{const result=await db.importAudio(file);result.duplicate?duplicates++:added++;}catch(error){failures.push(`${file.name}: ${error.message}`);}}await reload();message(`${added} imported · ${duplicates} duplicates${failures.length?' · '+failures.join('; '):''}`,!!failures.length);}finally{importing=false;$('#import-button').disabled=false;event.target.value='';}});
 function renderPlaylists(content){
- if(currentPlaylist){const current=playlists.find(p=>p.id===currentPlaylist.id);if(!current){currentPlaylist=null;render();return;}currentPlaylist=current;const tools=node('div','','toolbar');tools.append(button('All playlists',null,()=>{currentPlaylist=null;render();}),button('Play available songs','play',()=>player.start(current.entries.filter(e=>tracks.some(t=>t.id===e.trackID)).map(e=>e.trackID))),button('Export playlist','download',()=>download(JSON.stringify(current,null,2),current.name+'.json')));content.append(tools);
+ if(currentPlaylist){const current=playlists.find(p=>p.id===currentPlaylist.id);if(!current){currentPlaylist=null;render();return;}currentPlaylist=current;const tools=node('div','','toolbar');tools.append(button('All playlists',null,()=>{currentPlaylist=null;render();}),button('Play available songs','play',()=>player.start(current.entries.filter(e=>tracks.some(t=>t.id===e.trackID&&!t.metadataOnly)).map(e=>e.trackID))),button('Export playlist','download',()=>download(JSON.stringify(current,null,2),current.name+'.json')));content.append(tools);
  const add=node('select');add.setAttribute('aria-label','Add a song to this playlist');add.append(new Option('Add a song…',''));for(const track of tracks)add.append(new Option(track.title,track.id));add.onchange=()=>safe(async()=>{const track=tracks.find(t=>t.id===add.value);if(!track)return;current.entries.push({id:crypto.randomUUID(),title:track.title,artist:track.artist,trackID:track.id});await db.put('playlists',current);await reload();});content.append(add);
  if(!current.entries.length)content.append(empty('Give this playlist a first song','Choose a song above, or create a playlist by importing a track list.'));
- current.entries.forEach((entry,index)=>{const row=node('div','','track-row');const title=node('div','','track-info');title.append(node('strong',`${index+1}. ${entry.title}`),node('span',entry.trackID&&tracks.some(t=>t.id===entry.trackID)?entry.artist||'Unknown artist':'Missing audio · metadata only'));row.append(title);for(const[step,label]of [[-1,'Move up'],[1,'Move down']]){const move=button(label,null,async()=>{const to=index+step;if(to<0||to>=current.entries.length)return;[current.entries[index],current.entries[to]]=[current.entries[to],current.entries[index]];await db.put('playlists',current);await reload();});move.textContent=step<0?'↑':'↓';move.disabled=index+step<0||index+step>=current.entries.length;row.append(move);}row.append(button('Remove playlist entry','trash',async()=>{current.entries.splice(index,1);await db.put('playlists',current);await reload();}));content.append(row);});return;}
+ current.entries.forEach((entry,index)=>{const row=node('div','','track-row');const title=node('div','','track-info');title.append(node('strong',`${index+1}. ${entry.title}`),node('span',entry.trackID&&tracks.some(t=>t.id===entry.trackID&&!t.metadataOnly)?entry.artist||'Unknown artist':'Missing audio · metadata only'));row.append(title);for(const[step,label]of [[-1,'Move up'],[1,'Move down']]){const move=button(label,null,async()=>{const to=index+step;if(to<0||to>=current.entries.length)return;[current.entries[index],current.entries[to]]=[current.entries[to],current.entries[index]];await db.put('playlists',current);await reload();});move.textContent=step<0?'↑':'↓';move.disabled=index+step<0||index+step>=current.entries.length;row.append(move);}row.append(button('Remove playlist entry','trash',async()=>{current.entries.splice(index,1);await db.put('playlists',current);await reload();}));content.append(row);});return;}
  const tools=node('div','','toolbar');tools.append(button('Create or import a playlist','plus',()=>{$('#playlist-form').reset();$('#playlist-preview').replaceChildren();preview=[];dirty=false;$('#playlist-dialog').showModal();}));content.append(tools);
  if(!playlists.length)content.append(empty('A place for every mood','Create a playlist from local songs or paste an ordered track list. Missing recordings stay visible.'));
  for(const playlist of playlists){const tile=button(playlist.name,'list',()=>{currentPlaylist=playlist;render();},'playlist-tile');tile.append(node('span',`${playlist.name} · ${playlist.entries.length} tracks`));content.append(tile);}
@@ -91,7 +93,7 @@ function renderAccount(content) {
    copies.append(syncActions);
    for (const category of ['settings','records']) {
      const path = '/sync/' + category;
-     syncActions.append(button('Read account ' + category,null,async()=>{
+     syncActions.append(button(category === 'records' ? 'Merge account library records' : 'Read account settings',null,async()=>{
        const record = await accountRequest(path);
        remoteRevisions.set(category,record?.revision ?? 0);
        if (!record) return message('No account copy exists yet.');
@@ -102,7 +104,13 @@ function renderAccount(content) {
          document.documentElement.dataset.theme = theme;
          render();
        } else {
-         download(JSON.stringify(record.data,null,2),'Harmony-account-library.json');
+         const [localTracks, localPlaylists] = await Promise.all([db.all('tracks'), db.all('playlists')]);
+         const additions = planAccountMerge(record.data, localTracks, localPlaylists);
+         if (!additions.length) return message('No new library records found.');
+         if (!confirm(`Add ${additions.length} library records? Existing records will be preserved. Audio must be imported separately.`)) return;
+         remoteRevisions.delete(category);
+         await db.write(additions.map(change => ({...change, addOnly: true})));
+         await reload();
        }
        message('Read the account copy.');
      }));

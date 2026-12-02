@@ -27,7 +27,7 @@ export class LibraryDB {
     return new Promise((resolve,reject) => {
       const transaction = db.transaction(stores,'readwrite');
       transaction.oncomplete = () => resolve(); transaction.onerror = () => reject(transaction.error); transaction.onabort = () => reject(transaction.error ?? new Error('Storage operation was interrupted.'));
-      for (const change of changes) { const store = transaction.objectStore(change.store); if (change.remove) store.delete(change.id); else store.put(change.value); }
+      for (const change of changes) { const store = transaction.objectStore(change.store); if (change.remove) store.delete(change.id); else if (change.addOnly) store.add(change.value); else store.put(change.value); }
     });
   }
   async put(store,value) { return this.write([{store,value}]); }
@@ -36,13 +36,41 @@ export class LibraryDB {
     const quota = await navigator.storage?.estimate?.();
     if (quota?.quota && quota.quota - (quota.usage ?? 0) < file.size + 5_000_000) throw new Error('Not enough browser storage. Export your library before clearing anything.');
     const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())),b=>b.toString(16).padStart(2,'0')).join('');
-    const existing = (await this.all('tracks')).find(track=>track.hash===hash); if (existing) return {track:existing,duplicate:true};
+    const existing = (await this.all('tracks')).find(track=>track.hash===hash); if (existing && !existing.metadataOnly) return {track:existing,duplicate:true};
     const duration = await inspectAudio(file);
     // Recheck after media inspection to avoid duplicates from a concurrent tab import.
     const fresh = (await this.all('tracks')).find(track=>track.hash===hash); if (fresh) return {track:fresh,duplicate:true};
     const track = {id:crypto.randomUUID(),title:file.name.replace(/\.[^.]+$/,''),artist:'',album:'',favorite:false,duration,hash,filename:file.name,addedAt:new Date().toISOString(),lyrics:'',provenance:'Filename / user metadata'};
-    try { await this.write([{store:'tracks',value:track},{store:'files',value:{id:track.id,blob:file}}]); } catch(error) { const duplicate=(await this.all('tracks')).find(item=>item.hash===hash);if(duplicate)return {track:duplicate,duplicate:true};throw error; }
+    if (fresh?.metadataOnly) return this.attachImportedAudio(fresh, file, duration);
+    try { await this.write([{store:'tracks',value:track},{store:'files',value:{id:track.id,blob:file}}]); } catch(error) { const duplicate=(await this.all('tracks')).find(item=>item.hash===hash);if (duplicate?.metadataOnly) return this.attachImportedAudio(duplicate, file, duration); if(duplicate)return {track:duplicate,duplicate:true};throw error; }
     return {track,duplicate:false};
+  }
+  async attachImportedAudio(track, file, duration) {
+    const db = await this.open();
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction(['tracks', 'files'], 'readwrite');
+      const tracks = transaction.objectStore('tracks');
+      const request = tracks.get(track.id);
+      let result;
+      request.onsuccess = () => {
+        const current = request.result;
+        if (!current || current.hash !== track.hash) {
+          transaction.abort();
+          return;
+        }
+        if (!current.metadataOnly) {
+          result = {track: current, duplicate: true};
+          return;
+        }
+        const updated = {...current, filename: file.name, duration};
+        delete updated.metadataOnly;
+        tracks.put(updated);
+        transaction.objectStore('files').put({id: current.id, blob: file});
+        result = {track: updated, duplicate: false};
+      };
+      transaction.oncomplete = () => resolve(result);
+      transaction.onabort = () => reject(transaction.error ?? new Error('Audio could not be linked. Reimport to try again.'));
+    });
   }
   async close() { if (this.opening) (await this.opening).close(); this.opening = null; }
 }
