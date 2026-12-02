@@ -51,6 +51,7 @@ async function viewport(width, height, mobile) {
   await send('Emulation.setDeviceMetricsOverride', {width, height, mobile, deviceScaleFactor: 1});
 }
 async function capture(device, scene) {
+  await delay(300);
   const {data} = await send('Page.captureScreenshot', {format: 'png'});
   await writeFile(`${output}/${device}-${scene}.png`, Buffer.from(data, 'base64'));
 }
@@ -58,21 +59,24 @@ async function capture(device, scene) {
 try {
   if (mode === 'qa') {
     await navigate('/tests/browser.html');
-    await until("document.querySelector('#run') !== null");
+    await until("document.readyState === 'complete' && typeof document.querySelector('#run')?.onclick === 'function'");
     await click('#run');
-    await until("document.querySelector('#results').textContent.includes('ALL BROWSER CHECKS PASSED')");
-    console.log(await evaluate("document.querySelector('#results').textContent"));
+    await until("/ALL BROWSER CHECKS PASSED|FAIL /.test(document.querySelector('#results').textContent)");
+    const report = await evaluate("document.querySelector('#results').textContent");
+    console.log(report);
+    assert.match(report, /ALL BROWSER CHECKS PASSED/);
     if (output) {
       await mkdir(output, {recursive: true});
-      for (const [device, width, height] of [['desktop', 1080, 750], ['mobile', 390, 844]]) {
+      await send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: 'dark'}]});
+      for (const [device, width, height] of [['desktop', 1080, 860], ['mobile', 390, 844]]) {
         await viewport(width, height, device === 'mobile');
         await navigate('/app/?qa=1');
-        await until("location.pathname === '/app/' && document.querySelector('[data-view=settings]') !== null");
+        await until("location.pathname === '/app/' && document.querySelector('.collection-banner') !== null");
         await click('[data-view=settings]');
         await until("Array.from(document.querySelectorAll('button')).some(button => button.textContent === 'Load sample library')");
         await evaluate("Array.from(document.querySelectorAll('button')).find(button => button.textContent === 'Load sample library').click()");
         await until("document.querySelector('#status').textContent === 'Sample library loaded.'");
-        await click('[data-view=library]');
+        await send('Page.reload');
         await until("document.querySelectorAll('.track-row').length === 3");
         await capture(device, 'library');
         await click('[data-view=playlists]');
@@ -91,7 +95,7 @@ try {
   } else {
     await viewport(390, 640, true);
     await navigate('/');
-    await until("document.querySelector('#landing-view:not([hidden])') !== null");
+    await until("document.querySelector('#landing-view:not([hidden])') !== null && document.querySelector('#landing-view .icon') !== null");
     await click('#landing-view a[href="/app/"]');
     await until("document.querySelector('#introduction').open");
     await until("document.querySelector('[data-tour=screenshot]').naturalWidth > 0");

@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "web": {
+    "captureDate": "2026-12-02",
+    "version": "0.1.0",
+    "sourceCommit": "e8835f7ea1d2d2d61cf6338f235f6dbd8012acaa",
+    "environment": "Chromium on macOS, isolated synthetic audio fixture",
+    "theme": "dark",
+    "scenes": ["library", "playlists", "lyrics"],
+    "viewports": {
+      "desktop": {"width": 1080, "height": 860, "category": "desktop browser"},
+      "mobile": {"width": 390, "height": 844, "category": "emulated mobile browser"}
+    }
+  }
+}

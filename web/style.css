@@ -46,3 +46,8 @@
 @media (max-width: 700px) {
   #introduction { min-height: 100dvh; margin: 0 auto; border-radius: 0; padding-block: max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-bottom)); }
 }
+
+.hero-preview { display: block; min-width: 0; }
+.hero-preview img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 20px; }
+@media (max-width: 800px) { .hero-preview { width: min(100%, 500px); margin-inline: auto; } }
+@media (max-width: 700px) { .hero-preview { width: min(100%, 320px); } }
