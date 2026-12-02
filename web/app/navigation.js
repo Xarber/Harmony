@@ -4,7 +4,7 @@ import {config} from './config.js';
 const preference = 'harmony-entered-library';
 const isQA = () => !config.production && new URLSearchParams(location.search).get('qa') === '1';
 
-function hasEntered() {
+export function hasEntered() {
   try { return localStorage.getItem(preference) === 'yes'; }
   catch { return false; }
 }

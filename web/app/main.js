@@ -7,7 +7,7 @@ import {config} from './config.js';
 import {planAccountMerge} from './account-records.js';
 import {accountRequest,startAccount,saveAccountFile} from './account.js';
 import {configureInstallation} from './installation.js';
-import {configureNavigation} from './navigation.js';
+import {configureNavigation, hasEntered} from './navigation.js';
 import {configureIntroduction} from './introduction.js';
 const $=selector=>document.querySelector(selector);
 configureInstallation($('#install-web-app'), $('#install-web-note'));
@@ -21,7 +21,8 @@ let tracks=[],playlists=[],view='library',query='',currentPlaylist=null,preview=
 let ready = false;
 const returningFromAccount = new URLSearchParams(location.search).has('account');
 const introduction = configureIntroduction($('#introduction'), {
- qa, available: () => ready && !$('#app-view').hidden && !document.querySelector('dialog[open]') && !importing && player.audio.paused
+ qa, returningVisitor: hasEntered(),
+ available: () => ready && !$('#app-view').hidden && !document.querySelector('dialog[open]') && !importing && player.audio.paused
 });
 function node(tag,text='',className=''){const value=document.createElement(tag);value.textContent=text;if(className)value.className=className;return value;}
 function button(label,name,action,className=''){const value=node('button','',className);value.type='button';value.setAttribute('aria-label',label);if(name)value.append(icon(name));else value.textContent=label;value.onclick=()=>safe(action);return value;}

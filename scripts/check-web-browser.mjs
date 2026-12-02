@@ -98,6 +98,8 @@ try {
     await until("document.querySelector('#landing-view:not([hidden])') !== null && document.querySelector('#landing-view .icon') !== null");
     await click('#landing-view a[href="/app/"]');
     await until("document.querySelector('#introduction').open");
+    await send('Page.reload');
+    await until("document.querySelector('#introduction')?.open");
     await until("document.querySelector('[data-tour=screenshot]').naturalWidth > 0");
     await click('[data-tour=next]');
     await until("document.querySelector('[data-tour=step]').textContent === 'Step 2 of 3'");
@@ -121,6 +123,10 @@ try {
     await until("!document.querySelector('#introduction').open");
     await click('a[href^="/releases.html"]');
     await until("document.getElementById('v0.1.0') !== null");
+    await evaluate("localStorage.removeItem('harmony-introduction-seen')");
+    await navigate('/app/');
+    await until("document.querySelector('#content .empty') !== null");
+    assert.equal(await evaluate("document.querySelector('#introduction').open"), false);
     await until('Boolean(navigator.serviceWorker.controller)');
     await send('Network.enable');
     await send('Network.emulateNetworkConditions', {offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0});

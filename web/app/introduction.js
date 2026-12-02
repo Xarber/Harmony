@@ -8,10 +8,13 @@ const steps = [
 ];
 const key = 'harmony-introduction-seen';
 
-export function configureIntroduction(dialog, {qa, available}) {
+export function configureIntroduction(dialog, {qa, returningVisitor, available}) {
   let step = 0;
-  let completed = false;
-  try { completed = localStorage.getItem(key) === 'yes'; } catch { /* The tour still works in memory. */ }
+  let completed = returningVisitor;
+  try {
+    const saved = localStorage.getItem(key);
+    if (saved !== null) completed = saved === 'yes';
+  } catch { /* The tour still works in memory. */ }
   const select = name => dialog.querySelector('[data-tour="' + name + '"]');
   const screenshot = select('screenshot');
   screenshot.addEventListener('error', () => { screenshot.hidden = true; });
@@ -53,5 +56,12 @@ export function configureIntroduction(dialog, {qa, available}) {
   };
   select('skip').onclick = finish;
   dialog.addEventListener('cancel', event => { event.preventDefault(); finish(); });
-  return {open, offer() { if (!qa && !completed) open(); }};
+  return {
+    open,
+    offer() {
+      if (qa || completed || dialog.open || !available()) return;
+      try { localStorage.setItem(key, 'pending'); } catch { /* The tour can still open. */ }
+      open();
+    }
+  };
 }
