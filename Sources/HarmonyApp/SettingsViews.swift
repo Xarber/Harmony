@@ -9,8 +9,10 @@ struct SettingsView: View {
     @Environment(\.scenePhase) private var phase
     @State private var access = DeveloperAccess()
     @State private var importingBackup = false
+    @State private var revisions: [String: Int] = [:]
     var body: some View {
         Form {
+            accountSection
             Section("Your library") {
                 LabeledContent("Tracks", value: model.tracks.count.formatted())
                 LabeledContent("Audio storage", value: ByteCountFormatter.string(fromByteCount: model.files.values.flatMap { $0 }.reduce(0) { $0 + $1.byteCount }, countStyle: .file))
@@ -20,8 +22,8 @@ struct SettingsView: View {
             }
             Section("Appearance") { Picker("Theme", selection: $model.appearance) { Text("System").tag("system"); Text("Light").tag("light"); Text("Dark").tag("dark") } }
             Section("Privacy & integrations") {
-                Label("No accounts or listening analytics", systemImage: "lock.shield")
-                DisclosureGroup("External services") { Text("MusicBrainz searches run only when you tap Search in Metadata Studio. Direct downloads run only for URLs you explicitly authorize. Spotify, MusicKit, fingerprinting and hosted synchronization are not connected in this version.") }
+                Label("Account optional. No listening analytics.", systemImage: "lock.shield")
+                DisclosureGroup("External services") { Text("MusicBrainz searches run only when you tap Search in Metadata Studio. Direct downloads run only for URLs you explicitly authorize. Spotify, MusicKit, and fingerprinting are not connected in this version. X-Center ID account copies are optional.") }
                 Button("Clear listening history") { model.perform { try await model.store?.clearHistory() } }
             }
             Section("About Harmony") {
@@ -40,6 +42,7 @@ struct SettingsView: View {
                 }
             }
         }.navigationTitle("Settings").toolbar { Button("Done") { dismiss() } }
+        .task { try? await model.account.reload() }
         .onChange(of: phase) { _, value in if value == .active { access.expire() } }
         .onDisappear { access.reset() }
         .simultaneousGesture(TapGesture().onEnded { access.interact() })
@@ -52,6 +55,62 @@ struct SettingsView: View {
             } catch { model.error = error.localizedDescription }
         }
     }
+
+    private var accountSection: some View {
+        Section("X-Center ID") {
+            if model.account.profile?.signedIn == true {
+                Label(model.account.profile?.name ?? "Connected", systemImage: "person.crop.circle")
+                Link("Manage account and data", destination: URL(string: "https://id.xcenter.it/")!)
+                if model.account.profile?.files != true {
+                    Button("Enable X-Center Files", systemImage: "folder.badge.plus") {
+                        model.perform { try await model.account.connect(files: true); revisions.removeAll() }
+                    }
+                }
+                Button("Read account settings", systemImage: "arrow.down.circle") {
+                    model.perform {
+                        let record = try await model.account.read("settings")
+                        revisions["settings"] = record?.revision ?? 0
+                        if let record,
+                           let object = try JSONSerialization.jsonObject(with: record.data) as? [String: Any],
+                           let theme = object["theme"] as? String, ["system", "light", "dark"].contains(theme) {
+                            model.appearance = theme
+                        }
+                    }
+                }
+                Button("Save settings to account", systemImage: "arrow.up.circle") {
+                    model.perform {
+                        let data = try JSONSerialization.data(withJSONObject: ["schemaVersion": 1, "theme": model.appearance])
+                        try await model.account.save(data, record: "settings", revision: revisions["settings"] ?? 0)
+                        revisions.removeValue(forKey: "settings")
+                    }
+                }
+                Button("Merge account library records", systemImage: "arrow.down.circle") {
+                    model.perform {
+                        let record = try await model.account.read("native-records")
+                        if let record { _ = try await model.store?.restoreMetadata(record.data) }
+                        revisions["native-records"] = record?.revision ?? 0
+                    }
+                }
+                Button("Save library records to account", systemImage: "arrow.up.circle") {
+                    model.perform {
+                        guard let data = try await model.store?.exportMetadata() else { return }
+                        try await model.account.save(data, record: "native-records", revision: revisions["native-records"] ?? 0)
+                        revisions.removeValue(forKey: "native-records")
+                    }
+                }
+                Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right") {
+                    model.perform { try await model.account.signOut(); revisions.removeAll() }
+                }
+            } else {
+                Button("Sign in with X-Center ID", systemImage: "person.crop.circle") {
+                    model.perform { try await model.account.connect(); revisions.removeAll() }
+                }
+                Text("Use Harmony locally or connect to save selected settings and library records.").font(.caption)
+            }
+        }
+        .disabled(model.account.working)
+    }
+
 }
 struct ChangelogView: View {
     var body: some View {

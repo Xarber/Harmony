@@ -1,6 +1,6 @@
 # X-Center ID account integration
 
-The optional web integration uses X-Center ID as its sole account authority. Harmony creates short-lived session handles for the verified issuer subject and keeps issuer tokens in server memory. Local playback and IndexedDB remain available without an account. Process restarts require sign-in again. iOS and macOS client integration is pending.
+The optional web integration uses X-Center ID as its sole account authority. Harmony creates short-lived session handles for the verified issuer subject and keeps issuer tokens in server memory. Local playback and IndexedDB remain available without an account. Process restarts require sign-in again. iOS and macOS use the same registration via ASWebAuthenticationSession and a short-lived, proof-bound pickup. Harmony stores its opaque session in Keychain only when Stay signed in was granted. Native and web share appearance settings. Native metadata uses a separate record to preserve its existing library schema.
 
 The confidential callback is `https://harmony.xcenter.it/api/account/callback`. The Node 24 backend uses Authorization Code with S256 PKCE, state and nonce, X-Center discovery, ID-token signature checks, and live UserInfo. It listens on loopback port 8788 behind the Harmony TLS virtual host. Supply `HARMONY_XID_CLIENT_ID` and `HARMONY_XID_CLIENT_SECRET` through protected backend configuration. The public export enables the UI only for an explicitly configured `HARMONY_ACCOUNT_ENABLED=1`.
 

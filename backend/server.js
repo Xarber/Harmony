@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import {randomBytes} from 'node:crypto';
+import {createHash, randomBytes, timingSafeEqual} from 'node:crypto';
 import {createServer} from 'node:http';
 import {pathToFileURL} from 'node:url';
 import * as oidc from 'openid-client';
@@ -43,12 +43,28 @@ async function readJSON(request, maximum) {
 
 export function createAccountServer({origin, clientID, authorize, exchange, refresh, upstream = fetch}) {
   const transactions = new Map();
+  const pickups = new Map();
   const sessions = new Map();
   const cleanup = () => {
-    for (const map of [transactions, sessions]) {
+    for (const map of [transactions, pickups, sessions]) {
       for (const [key, value] of map) if (value.expires <= Date.now()) map.delete(key);
     }
   };
+  const createSession = (verified, previousSession) => {
+    const seconds = Math.min(3600, Math.floor(verified.expiresIn));
+    if (!verified.sub || !Number.isFinite(seconds) || seconds < 1 || sessions.size >= 5000) return null;
+    const id = opaque();
+    const lifetime = verified.refreshToken ? idleSeconds : seconds;
+    sessions.delete(previousSession);
+    sessions.set(id, {...verified, accessExpires: Date.now() + seconds * 1000, expires: Date.now() + lifetime * 1000});
+    return {id, lifetime};
+  };
+  const transactionFor = (files, session) => ({
+    expires: Date.now() + 600_000,
+    state: oidc.randomState(), nonce: oidc.randomNonce(), verifier: oidc.randomPKCECodeVerifier(),
+    scopes: files ? 'openid profile app_data files_write offline_access' : 'openid profile app_data offline_access',
+    expectedSubject: files ? session.sub : undefined
+  });
   const timer = setInterval(cleanup, 60_000).unref();
   const server = createServer({requestTimeout: 30_000}, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -69,27 +85,74 @@ export function createAccountServer({origin, clientID, authorize, exchange, refr
         const [name, value] = part.trim().split('=');
         return [name, value];
       }));
-      const sessionID = cookies.get(sessionCookie);
+      const bearer = /^Bearer ([\w-]{43})$/.exec(req.headers.authorization ?? '')?.[1];
+      const sessionID = bearer ?? cookies.get(sessionCookie);
+      const nativeRequest = req.headers.origin === undefined && !req.headers['sec-fetch-site'] &&
+        (bearer || /^\/api\/account\/native\/(start|pickup|cancel)$/.test(url.pathname));
       const session = sessions.get(sessionID);
-      if (req.method !== 'GET' && req.headers.origin !== origin) {
+      if (req.method !== 'GET' && req.headers.origin !== origin && !nativeRequest) {
         throw new RequestError(403, 'Request origin refused.');
       }
 
-      if (req.method === 'POST' && url.pathname === '/api/account/start') {
+      if (req.method === 'POST' && url.pathname === '/api/account/native/start' && nativeRequest && !cookies.get(sessionCookie)) {
+        cleanup();
+        const {challenge, files = false} = (await readJSON(req, 1024)) ?? {};
+        if (typeof challenge !== 'string' || !/^[\w-]{43}$/.test(challenge) || typeof files !== 'boolean') {
+          throw new RequestError(400, 'Invalid native request.');
+        }
+        if (files && (!session || session.expires <= Date.now())) throw new RequestError(401, 'Sign in before enabling Files.');
+        if (pickups.size >= 1000) throw new RequestError(503, 'Try again shortly.');
+        const id = opaque();
+        const transaction = transactionFor(files, session);
+        pickups.set(id, {challenge, transaction, previousSession: bearer, expires: transaction.expires});
+        return json(200, {id, location: origin + '/api/account/native/browser?id=' + id});
+      }
+      if (req.method === 'GET' && url.pathname === '/api/account/native/browser') {
+        const id = url.searchParams.get('id');
+        const pickup = pickups.get(id);
+        if (!pickup || pickup.opened || pickup.expires <= Date.now() || transactions.size >= 1000) {
+          throw new RequestError(400, 'Start sign-in again from Harmony.');
+        }
+        pickup.opened = true;
+        const transactionID = opaque();
+        const location = await authorize(pickup.transaction);
+        transactions.set(transactionID, {...pickup.transaction, nativeID: id});
+        res.setHeader('Set-Cookie', cookie(transactionCookie, transactionID, 600));
+        return redirect(String(location));
+      }
+      const nativeAction = /^\/api\/account\/native\/(pickup|cancel)$/.exec(url.pathname)?.[1];
+      if (req.method === 'POST' && nativeRequest && nativeAction && !cookies.get(sessionCookie)) {
+        const {id, verifier} = (await readJSON(req, 1024)) ?? {};
+        const pickup = pickups.get(id);
+        if (!pickup || pickup.expires <= Date.now() || typeof verifier !== 'string' || !/^[\w-]{43}$/.test(verifier)) {
+          throw new RequestError(404, 'Sign-in request unavailable.');
+        }
+        const challenge = createHash('sha256').update(verifier).digest('base64url');
+        if (!timingSafeEqual(Buffer.from(challenge), Buffer.from(pickup.challenge))) {
+          throw new RequestError(404, 'Sign-in request unavailable.');
+        }
+        if (nativeAction === 'cancel') {
+          pickups.delete(id);
+          return json(200, {canceled: true});
+        }
+        if (!pickup.result && !pickup.failed) return json(202, {pending: true});
+        pickups.delete(id);
+        if (pickup.failed || (pickup.transaction.expectedSubject && !sessions.has(pickup.previousSession))) {
+          throw new RequestError(401, 'Sign-in did not complete.');
+        }
+        const connected = createSession(pickup.result, pickup.previousSession);
+        if (!connected) throw new RequestError(401, 'Sign-in did not complete.');
+        return json(200, {session: connected.id, remember: Boolean(pickup.result.refreshToken)});
+      }
+      if (req.method === 'POST' && url.pathname === '/api/account/start' && req.headers.origin === origin) {
         cleanup();
         const {files = false} = (await readJSON(req, 1024)) ?? {};
         if (typeof files !== 'boolean') throw new RequestError(400, 'Invalid permission request.');
-        if (files && !session) throw new RequestError(401, 'Sign in before enabling Files.');
-        const previous = cookies.get(transactionCookie);
-        transactions.delete(previous);
+        if (files && (!session || session.expires <= Date.now())) throw new RequestError(401, 'Sign in before enabling Files.');
+        transactions.delete(cookies.get(transactionCookie));
         if (transactions.size >= 1000) throw new RequestError(503, 'Try signing in again shortly.');
         const id = opaque();
-        const transaction = {
-          expires: Date.now() + 600_000,
-          state: oidc.randomState(), nonce: oidc.randomNonce(), verifier: oidc.randomPKCECodeVerifier(),
-          scopes: files ? 'openid profile app_data files_write offline_access' : 'openid profile app_data offline_access',
-          expectedSubject: files ? session.sub : undefined
-        };
+        const transaction = transactionFor(files, session);
         const location = await authorize(transaction);
         transactions.set(id, transaction);
         res.setHeader('Set-Cookie', cookie(transactionCookie, id, 600));
@@ -103,22 +166,34 @@ export function createAccountServer({origin, clientID, authorize, exchange, refr
         }
         transactions.delete(id);
         res.setHeader('Set-Cookie', cookie(transactionCookie, '', 0));
+        const pickup = pickups.get(transaction.nativeID);
+        const finishNative = (success) => {
+          res.writeHead(200, {'Content-Type': 'text/html; charset=utf-8'});
+          res.end(success
+            ? '<!doctype html><title>Harmony</title><p>Sign-in complete. Return to Harmony.</p>'
+            : '<!doctype html><title>Harmony</title><p>Sign-in did not complete. Return to Harmony and try again.</p>');
+        };
         try {
+          if (transaction.nativeID && (!pickup || pickup.expires <= Date.now())) return finishNative(false);
           const verified = await exchange(url, transaction);
           if (!verified.sub || (transaction.expectedSubject && verified.sub !== transaction.expectedSubject)) {
-            return redirect('/app/?account=failed');
+            throw new RequestError(401, 'Account does not match.');
           }
-          const seconds = Math.min(3600, Math.floor(verified.expiresIn));
-          if (!Number.isFinite(seconds) || seconds < 1) return redirect('/app/?account=failed');
+          if (pickup) {
+            if (pickups.get(transaction.nativeID) !== pickup) return finishNative(false);
+            pickup.result = verified;
+            return finishNative(true);
+          }
           cleanup();
-          if (sessions.size >= 5000) return redirect('/app/?account=failed');
-          const newID = opaque();
-          sessions.delete(sessionID);
-          const lifetime = verified.refreshToken ? idleSeconds : seconds;
-          sessions.set(newID, {...verified, accessExpires: Date.now() + seconds * 1000, expires: Date.now() + lifetime * 1000});
-          res.setHeader('Set-Cookie', [cookie(transactionCookie, '', 0), cookie(sessionCookie, newID, lifetime)]);
+          const connected = createSession(verified, sessionID);
+          if (!connected) return redirect('/app/?account=failed');
+          res.setHeader('Set-Cookie', [cookie(transactionCookie, '', 0), cookie(sessionCookie, connected.id, connected.lifetime)]);
           return redirect('/app/?account=connected');
         } catch {
+          if (pickup) {
+            pickup.failed = true;
+            return finishNative(false);
+          }
           return redirect('/app/?account=failed');
         }
       }
@@ -152,13 +227,13 @@ export function createAccountServer({origin, clientID, authorize, exchange, refr
         })();
         await current.renewal;
         active = sessions.get(sessionID);
-        if (active) res.setHeader('Set-Cookie', cookie(sessionCookie, sessionID, idleSeconds));
+        if (active && !bearer) res.setHeader('Set-Cookie', cookie(sessionCookie, sessionID, idleSeconds));
       }
       if (req.method === 'GET' && url.pathname === '/api/account') {
         return json(200, active ? {signedIn: true, name: active.name, files: active.scopes.includes('files_write')} : {signedIn: false});
       }
 
-      const collection = /^\/api\/account\/sync\/(settings|records)$/.exec(url.pathname)?.[1];
+      const collection = /^\/api\/account\/sync\/(settings|records|native-records)$/.exec(url.pathname)?.[1];
       const upload = req.method === 'POST' && url.pathname === '/api/account/files';
       if (!upload && !(collection && ['GET', 'PUT'].includes(req.method))) throw new RequestError(404, 'Route unavailable.');
       if (!active) throw new RequestError(401, 'Sign in to X-Center ID.');

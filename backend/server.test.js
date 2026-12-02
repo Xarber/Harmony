@@ -86,3 +86,39 @@ test('binds account data and file writes to a consumed issuer session', async t 
   assert.equal(renewals, 1);
   assert.equal((await responses[0].json()).signedIn, true);
 });
+
+test('native pickup requires the original proof and can be consumed only once', async t => {
+  const {createHash, randomBytes} = await import('node:crypto');
+  const origin = 'https://harmony.xcenter.it';
+  const server = createAccountServer({
+    origin, clientID: 'test-client',
+    authorize: tx => 'https://id.xcenter.it/auth?state=' + tx.state,
+    exchange: async () => ({sub:'native-user', name:'Native user', scopes:['openid'], accessToken:'stub', expiresIn:300})
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const post = (path, data) => fetch(base + path, {
+    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)
+  });
+  const verifier = randomBytes(32).toString('base64url');
+  const challenge = createHash('sha256').update(verifier).digest('base64url');
+  const {id, location} = await (await post('/api/account/native/start',{challenge})).json();
+  const proof = {id, verifier};
+  const pickup = (value = proof) => post('/api/account/native/pickup', value);
+  assert.equal((await pickup()).status, 202);
+  assert.equal((await pickup({...proof,verifier:'a'.repeat(43)})).status, 404);
+  const browser = await fetch(base + new URL(location).pathname + new URL(location).search, {redirect:'manual'});
+  const state = new URL(browser.headers.get('location')).searchParams.get('state');
+  const callback = await fetch(base + '/api/account/callback?code=example&state=' + state, {
+    headers:{Cookie:browser.headers.getSetCookie()[0].split(';')[0]}
+  });
+  assert.match(await callback.text(), /Sign-in complete/);
+  assert.equal(callback.headers.getSetCookie().some(cookie => cookie.startsWith('__Host-harmony-session')), false);
+  const [first, second] = await Promise.all([pickup(), pickup()]);
+  assert.deepEqual([first.status,second.status].sort(), [200,404]);
+  const {session} = await (first.ok ? first : second).json();
+  const response = await fetch(base + '/api/account',{headers:{Authorization:'Bearer ' + session}});
+  assert.equal((await response.json()).name, 'Native user');
+});

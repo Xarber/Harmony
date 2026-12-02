@@ -32,6 +32,7 @@ struct ExportDocument: FileDocument {
 }
 
 @MainActor @Observable final class AppModel {
+    let account = AccountClient()
     let isQA = CommandLine.arguments.contains("--qa-library")
     let store: LibraryStore?
     let player: PlaybackController?

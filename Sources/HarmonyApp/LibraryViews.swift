@@ -112,6 +112,18 @@ struct TrackRow: View {
                 Button("Export audio", systemImage: "square.and.arrow.up") { model.perform { if let url = try await model.store?.exportAudio(track.id) { let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
                     guard size < 256_000_000 else { throw HarmonyError.unsupported("In-app file export is limited to 256 MB in this preview. The managed original is preserved.") }
                     let data = try Data(contentsOf: url); model.export(data, name: "\(track.title).\(url.pathExtension)", type: .audio) } } }
+                if model.account.profile?.files == true {
+                    Button("Save audio to X-Center Files", systemImage: "folder.badge.plus") {
+                        model.perform {
+                            guard let url = try await model.store?.audioURL(for: track.id) else {
+                                throw HarmonyError.invalid("Import the original file first.")
+                            }
+                            let name = track.title.replacingOccurrences(of: "/", with: "-")
+                                .replacingOccurrences(of: "\\", with: "-")
+                            try await model.account.saveFile(url, name: "\(name).\(url.pathExtension)")
+                        }
+                    }
+                }
                 Button("Remove from library", systemImage: "trash", role: .destructive) { model.perform { try await model.store?.removeTrack(track.id) } }
             } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44) }.menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Actions for \(track.title)")
         }.padding(.vertical, 5)
