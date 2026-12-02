@@ -40,6 +40,7 @@ import AppKit
     private let network: URLSession
     private var token: String?
     private var sheet: ASWebAuthenticationSession?
+    private var browserAttempt: String?
     private var canceled = false
     private(set) var profile: Profile?
     private(set) var working = false
@@ -116,7 +117,12 @@ import AppKit
         guard !working else { return }
         working = true
         canceled = false
-        defer { working = false; sheet?.cancel(); sheet = nil }
+        defer {
+            browserAttempt = nil
+            sheet?.cancel()
+            sheet = nil
+            working = false
+        }
         var random = [UInt8](repeating: 0, count: 32)
         guard SecRandomCopyBytes(kSecRandomDefault, random.count, &random) == errSecSuccess else {
             throw Failure.message("Could not start secure sign-in.")
@@ -130,8 +136,12 @@ import AppKit
             throw Failure.message("Unexpected sign-in address.")
         }
         let proof = try JSONEncoder().encode(["id": start.id, "verifier": verifier])
+        browserAttempt = start.id
         let session = ASWebAuthenticationSession(url: start.location, callbackURLScheme: nil) { [weak self] _, _ in
-            Task { @MainActor in self?.canceled = true }
+            Task { @MainActor in
+                guard let self, self.browserAttempt == start.id else { return }
+                self.canceled = true
+            }
         }
         session.presentationContextProvider = self
         sheet = session
