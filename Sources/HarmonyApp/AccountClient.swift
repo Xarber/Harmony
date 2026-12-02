@@ -136,6 +136,16 @@ import AppKit
             throw Failure.message("Unexpected sign-in address.")
         }
         let proof = try JSONEncoder().encode(["id": start.id, "verifier": verifier])
+        if canceled {
+            _ = try? await request("/native/cancel", method: "POST", data: proof)
+            return
+        }
+        #if os(macOS)
+        guard NSWorkspace.shared.open(start.location) else {
+            _ = try? await request("/native/cancel", method: "POST", data: proof)
+            throw Failure.message("The secure browser could not open.")
+        }
+        #else
         browserAttempt = start.id
         let session = ASWebAuthenticationSession(url: start.location, callbackURLScheme: nil) { [weak self] _, _ in
             Task { @MainActor in
@@ -145,7 +155,11 @@ import AppKit
         }
         session.presentationContextProvider = self
         sheet = session
-        guard session.start() else { throw Failure.message("The secure browser could not open.") }
+        guard session.start() else {
+            _ = try? await request("/native/cancel", method: "POST", data: proof)
+            throw Failure.message("The secure browser could not open.")
+        }
+        #endif
 
         let clock = ContinuousClock()
         let deadline = clock.now + .seconds(300)
@@ -162,6 +176,11 @@ import AppKit
         }
         _ = try? await request("/native/cancel", method: "POST", data: proof)
         if !canceled { throw Failure.message("Sign-in timed out. Try again.") }
+    }
+
+    func cancelSignIn() {
+        canceled = true
+        sheet?.cancel()
     }
 
     func signOut() async throws {

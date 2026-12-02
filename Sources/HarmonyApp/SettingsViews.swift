@@ -14,6 +14,12 @@ struct SettingsView: View {
     var body: some View {
         Form {
             accountSection
+            if model.account.working {
+                Section {
+                    Label("Finish signing in in your browser", systemImage: "safari")
+                    Button("Cancel sign-in", role: .cancel) { model.account.cancelSignIn() }
+                }
+            }
             Section("Your library") {
                 LabeledContent("Tracks", value: model.tracks.count.formatted())
                 LabeledContent("Audio storage", value: ByteCountFormatter.string(fromByteCount: model.files.values.flatMap { $0 }.reduce(0) { $0 + $1.byteCount }, countStyle: .file))
