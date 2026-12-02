@@ -39,9 +39,10 @@ export class LibraryDB {
     const existing = (await this.all('tracks')).find(track=>track.hash===hash); if (existing && !existing.metadataOnly) return {track:existing,duplicate:true};
     const duration = await inspectAudio(file);
     // Recheck after media inspection to avoid duplicates from a concurrent tab import.
-    const fresh = (await this.all('tracks')).find(track=>track.hash===hash); if (fresh) return {track:fresh,duplicate:true};
-    const track = {id:crypto.randomUUID(),title:file.name.replace(/\.[^.]+$/,''),artist:'',album:'',favorite:false,duration,hash,filename:file.name,addedAt:new Date().toISOString(),lyrics:'',provenance:'Filename / user metadata'};
+    const fresh = (await this.all('tracks')).find(track=>track.hash===hash);
     if (fresh?.metadataOnly) return this.attachImportedAudio(fresh, file, duration);
+    if (fresh) return {track:fresh,duplicate:true};
+    const track = {id:crypto.randomUUID(),title:file.name.replace(/\.[^.]+$/,''),artist:'',album:'',favorite:false,duration,hash,filename:file.name,addedAt:new Date().toISOString(),lyrics:'',provenance:'Filename / user metadata'};
     try { await this.write([{store:'tracks',value:track},{store:'files',value:{id:track.id,blob:file}}]); } catch(error) { const duplicate=(await this.all('tracks')).find(item=>item.hash===hash);if (duplicate?.metadataOnly) return this.attachImportedAudio(duplicate, file, duration); if(duplicate)return {track:duplicate,duplicate:true};throw error; }
     return {track,duplicate:false};
   }
