@@ -8,6 +8,7 @@ import {planAccountMerge} from './account-records.js';
 import {accountRequest,startAccount,saveAccountFile} from './account.js';
 import {configureInstallation} from './installation.js';
 import {configureNavigation} from './navigation.js';
+import {configureIntroduction} from './introduction.js';
 const $=selector=>document.querySelector(selector);
 configureInstallation($('#install-web-app'), $('#install-web-note'));
 const qa=!config.production && new URLSearchParams(location.search).get('qa')==='1';
@@ -17,6 +18,11 @@ let account = null;
 const remoteRevisions = new Map();
 const themeKey = 'harmony-theme';
 let tracks=[],playlists=[],view='library',query='',currentPlaylist=null,preview=[],lyricTrack=null,lyricLines=[],lastLyric=-1,developerUntil=0,taps=0,importing=false,dirty=false;
+let ready = false;
+const returningFromAccount = new URLSearchParams(location.search).has('account');
+const introduction = configureIntroduction($('#introduction'), {
+ qa, available: () => ready && !$('#app-view').hidden && !document.querySelector('dialog[open]') && !importing && player.audio.paused
+});
 function node(tag,text='',className=''){const value=document.createElement(tag);value.textContent=text;if(className)value.className=className;return value;}
 function button(label,name,action,className=''){const value=node('button','',className);value.type='button';value.setAttribute('aria-label',label);if(name)value.append(icon(name));else value.textContent=label;value.onclick=()=>safe(action);return value;}
 function message(text,error=false){const status=document.querySelector('dialog[open] .dialog-status')??$('#status');status.textContent=text;status.classList.toggle('error',error);}
@@ -135,12 +141,28 @@ function renderAccount(content) {
 function renderSettings(content){
  if (account) renderAccount(content);
  const appearance=card('Make it yours','Choose an appearance that feels at home.');const select=node('select');select.setAttribute('aria-label','Appearance');for(const name of ['system','light','dark'])select.append(new Option(name[0].toUpperCase()+name.slice(1),name));select.value=localStorage.getItem('harmony-theme')||'system';select.onchange=()=>{document.documentElement.dataset.theme=select.value;localStorage.setItem('harmony-theme',select.value);};appearance.append(select);content.append(appearance);
- const privacy=card('Your library stays here','Audio and metadata are stored in this browser’s IndexedDB. Nothing is uploaded. Browser storage can be cleared by the browser or operating system; keep your original files and exports.');privacy.append(button('Request persistent storage','shield',async()=>message(await navigator.storage?.persist?.()?'Persistent storage granted. Keep original files as a backup.':'This browser did not grant persistent storage. Keep original files as a backup.')));content.append(privacy);
+ const privacy=card('Your library stays here','Your browser stores your library. Keep your original files and exports in case browser storage is cleared.');privacy.append(button('Request persistent storage','shield',async()=>message(await navigator.storage?.persist?.()?'Persistent storage granted. Keep original files as a backup.':'This browser did not grant persistent storage. Keep original files as a backup.')));content.append(privacy);
  const portability=card('Take your collection with you','Export metadata and playlists. Audio is exported separately from each song’s download button.');portability.append(button('Export library metadata','download',()=>download(JSON.stringify({schemaVersion:1,project:'it.xarber.harmony.web',tracks,playlists},null,2),'Harmony-web-library.json')));content.append(portability);
  const updates=card('Updates',`Harmony ${VERSION} · ${BUILD}. The app checks for a new web shell on launch and foreground return. Updates only reload after you choose, with playback paused and edits saved.`);updates.append(button('Check for web updates','repeat',async()=>{const registration=await navigator.serviceWorker?.getRegistration();if(!registration)throw Error('Service workers are unavailable. Use HTTPS or localhost.');await registration.update();message(registration.waiting?'A web update is ready.':'Web update check finished. No waiting version was found.');}));content.append(updates);
- const about=card('About Harmony','A local music library from OpenRecode.');if(config.production) about.append(node('p', `Version ${VERSION}`, 'hint')); else about.append(button(`Version ${VERSION} · tap three times for developer options`,null,()=>{if(++taps>=3){taps=0;developerUntil=Date.now()+30000;render();}},'text-link'));about.append(node('p','AGPL-3.0-only · Original audio, artwork and lyrics retain their own rights.','hint'));content.append(about);
- if(!config.production && developerUntil>Date.now())renderIdeas(content);
- const links=node('p');const link=node('a','Web guide & privacy');link.href='/guide.html';links.append(link);content.append(links);
+ const about=card('About Harmony','A local music library from OpenRecode.');if(config.production) about.append(node('p', `Version ${VERSION}`, 'hint')); else about.append(button(`Version ${VERSION} · tap three times for developer options`,null,()=>{if(++taps>=3){taps=0;developerUntil=Date.now()+30000;render();}},'text-link'));about.append(node('p','AGPL-3.0-only · Original audio, artwork and lyrics retain their own rights.','hint'),button('Replay introduction',null,()=>introduction.open()));content.append(about);
+ if(!config.production && developerUntil>Date.now()){
+   renderIdeas(content);
+   if (!qa) renderSampleTools(content);
+ }
+ if (qa) {
+   const samples = card('Sample library','These demonstration tracks are isolated from your music and account.');
+   samples.append(button('Load sample library',null,async()=>{
+     const {loadSampleLibrary} = await import('./sample-library.js');
+     await loadSampleLibrary(db);
+     await reload();
+     message('Sample library loaded.');
+   }));
+   content.append(samples);
+ }
+ const links=node('div','','toolbar');
+ const guide=node('a','Web guide & privacy');guide.href='/guide.html';
+ const history=node('a','Release history');history.href='/releases.html#v'+VERSION;
+ links.append(guide,history);content.append(links);
 }
 function swiftDate(){return Date.now()/1000-978307200;}
 function renderIdeas(content){const section=card('Developer Ideas','Private notes in this browser, separate from your music. Existing IDs are preserved on import.');
@@ -148,6 +170,15 @@ function renderIdeas(content){const section=card('Developer Ideas','Private note
  section.append(button('Export Ideas JSON','download',async()=>download(JSON.stringify({schemaVersion:1,project:'it.xarber.harmony',exportedAt:swiftDate(),ideas:await db.all('ideas')},null,2),'Harmony-ideas.json')));
  const input=node('input');input.type='file';input.accept='.json';input.hidden=true;input.onchange=()=>safe(async()=>{const file=input.files[0];if(!file)return;if(file.size>10_000_000)throw Error('Ideas export exceeds 10 MB.');const incoming=validateIdeas(JSON.parse(await file.text()));const existing=new Set((await db.all('ideas')).map(i=>i.id));const fresh=incoming.filter(i=>!existing.has(i.id));if(!confirm(`Add ${fresh.length} new ideas? Existing entries will stay unchanged.`))return;if(fresh.length)await db.write(fresh.map(value=>({store:'ideas',value})));await reload();message(`${fresh.length} ideas added. Existing IDs preserved.`);});section.append(input,button('Import Ideas JSON','plus',()=>input.click()));content.append(section);
  db.all('ideas').then(ideas=>{if(!section.isConnected)return;for(const idea of ideas){const row=node('div','','preview-row');row.append(node('strong',idea.title),node('p',idea.description));const status=node('select');status.setAttribute('aria-label',`Status for ${idea.title}`);for(const name of ['pending','approved','deferred','inProgress','implemented','rejected'])status.append(new Option(name,name));status.value=idea.status;status.onchange=()=>safe(async()=>{await db.put('ideas',{...idea,status:status.value,updatedAt:swiftDate()});});row.append(status);section.append(row);}}).catch(error=>message(error.message,true));
+}
+function renderSampleTools(content) {
+ const section = card('Sample data','Open the real app screens with a separate browser library.');
+ const preview = node('a','Open sample workspace','button');
+ preview.href = '/app/?qa=1';
+ preview.target = '_blank';
+ preview.rel = 'noopener';
+ section.append(preview);
+ content.append(section);
 }
 for(const tab of document.querySelectorAll('[data-view]'))tab.onclick=()=>{view=tab.dataset.view;currentPlaylist=null;developerUntil=0;taps=0;render();};
 $('#toggle').onclick=()=>safe(()=>player.toggle());$('#next').onclick=()=>safe(()=>player.next());$('#previous').onclick=()=>safe(()=>player.previous());$('#shuffle').onclick=()=>{player.shuffle=!player.shuffle;safe(()=>player.persist());updatePlayer();};$('#repeat').onclick=()=>{player.repeat=({off:'all',all:'one',one:'off'})[player.repeat];safe(()=>player.persist());updatePlayer();};$('#seek').oninput=event=>player.seek(Number(event.target.value));
@@ -166,7 +197,7 @@ window.addEventListener('beforeunload',event=>{if(dirty||importing){event.preven
 window.addEventListener('online',()=>message('Connected. Your library remains local.'));window.addEventListener('offline',()=>message('Offline · imported songs, playlists and lyrics remain available.'));
 try { document.documentElement.dataset.theme = localStorage.getItem('harmony-theme') || 'system'; } catch { /* Use system appearance. */ }
 hydrateIcons();
-configureNavigation();
+configureNavigation(() => { if (!returningFromAccount) introduction.offer(); });
 if (config.accountEnabled && !qa) {
  accountRequest().then(result=>{
    account = result;
@@ -180,4 +211,9 @@ if (config.accountEnabled && !qa) {
    }
  }).catch(()=>{account = {signedIn:false}; if(view==='settings') render();});
 }
-safe(async()=>{await reload();await player.restore();updatePlayer();await serviceWorker();if(qa)message('Test library · separate browser storage. No production data is used.');});
+safe(async()=>{
+ try { await reload(); await player.restore(); updatePlayer(); }
+ finally { ready = true; if (!returningFromAccount) introduction.offer(); }
+ await serviceWorker();
+ if(qa)message('Test library · separate browser storage. No production data is used.');
+});

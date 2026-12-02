@@ -24,15 +24,15 @@
   "features": {
     "pwa": "implemented",
     "landingPage": "implemented",
-    "onboarding": "missing",
+    "onboarding": "web and SwiftUI implemented; native runtime pending",
     "developerOptions": "partial",
     "ideas": "partial",
-    "screenshotRendering": "missing",
-    "sampleData": "test-fixtures-only",
+    "screenshotRendering": "web browser capture script; native pending",
+    "sampleData": "isolated web workspace; native test fixtures only",
     "animations": "partial",
     "plugins": "provider interfaces",
     "peerToPeer": "missing",
-    "xcenterAccount": "web implementation pending live validation; native pending"
+    "xcenterAccount": "web and SwiftUI implemented; live authenticated validation pending"
   },
   "distribution": {
     "web": "https://harmony.xcenter.it/",

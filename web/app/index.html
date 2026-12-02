@@ -10,4 +10,20 @@
 <aside id="lyrics-panel" class="lyrics-panel" hidden><header><h2>Lyrics</h2><button id="lyrics-close" aria-label="Close lyrics">×</button></header><label class="check"><input type="checkbox" id="follow-lyrics" checked> Follow playback</label><div id="lyric-lines"></div></aside>
 <dialog id="editor"><form id="edit-form"><header><h2>Metadata & lyrics</h2><button type="button" data-close="editor" aria-label="Close editor">×</button></header><input type="hidden" name="id"><label>Title<input name="title" required maxlength="500"></label><label>Artist<input name="artist" maxlength="500"></label><label>Album<input name="album" maxlength="500"></label><label>Your lyrics <span class="hint">Plain text or [mm:ss.xx] LRC</span><textarea name="lyrics" rows="6" maxlength="2000000"></textarea></label><p class="hint">Changes stay in this browser. Original audio files are preserved.</p><p class="dialog-status" role="status"></p><footer><button type="button" data-close="editor">Cancel</button><button class="primary" type="submit">Save changes</button></footer></form></dialog>
 <dialog id="playlist-dialog"><form id="playlist-form"><header><h2>Import a track list</h2><button type="button" data-close="playlist-dialog" aria-label="Close playlist import">×</button></header><label>Playlist name<input name="name" required maxlength="300"></label><label>Artist — Title, one per line<textarea name="entries" rows="7" maxlength="1000000"></textarea></label><p class="hint">Paste a list or M3U contents. Review suggested recordings before saving. Missing entries stay in order.</p><div id="playlist-preview"></div><p class="dialog-status" role="status"></p><footer><button type="button" id="preview-button">Review matches</button><button class="primary" type="submit">Save playlist</button></footer></form></dialog>
-<noscript><p>Harmony needs JavaScript for its local library and player. No audio is sent to a server.</p></noscript></body></html>
+<dialog id="introduction" aria-labelledby="tour-title">
+  <div class="tour-content">
+    <img class="tour-logo" src="/assets/icon.svg" width="56" height="56" alt="Harmony">
+    <p data-tour="step" role="status"></p>
+    <progress data-tour="progress" max="3" aria-label="Tour progress"></progress>
+    <div data-tour="icon"></div>
+    <h2 id="tour-title" data-tour="title" tabindex="-1"></h2>
+    <p data-tour="description"></p>
+    <img class="tour-screenshot" data-tour="screenshot" alt="Harmony app preview" hidden>
+  </div>
+  <footer>
+    <button data-tour="skip" type="button" class="quiet">Skip</button>
+    <button data-tour="back" type="button">Back</button>
+    <button data-tour="next" type="button" class="primary">Continue</button>
+  </footer>
+</dialog>
+<noscript><p>Harmony needs JavaScript for its local library and player.</p></noscript></body></html>

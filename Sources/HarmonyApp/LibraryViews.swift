@@ -47,22 +47,84 @@ struct RootView: View {
         .sheet(isPresented: $expanded) { if let player = model.player { PlayerView(model: model, player: player).frame(minWidth: 340, minHeight: 560) } }
         .sheet(isPresented: $settings) { NavigationStack { SettingsView(model: model) }.frame(minWidth: 340, minHeight: 560) }
         .sheet(item: $model.preview) { playlist in NavigationStack { PlaylistPreview(model: model, original: playlist) }.frame(minWidth: 340, minHeight: 560) }
-        .sheet(isPresented: Binding(get: { !onboarded }, set: { onboarded = !$0 })) {
-            VStack(spacing: 28) {
-                Image(systemName: "waveform.circle.fill").font(.system(size: 92)).foregroundStyle(Color.harmony)
-                Text("Your music.\nIn perfect harmony.").font(.largeTitle.bold()).multilineTextAlignment(.center)
-                Text("A home for the music you own.").foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 18) {
-                    Label("Import from Files. Originals stay safe.", systemImage: "folder")
-                    Label("Listen offline, without an account.", systemImage: "headphones")
-                    Label("Audio stays in Harmony’s private storage.", systemImage: "lock.shield")
-                }
-                Button("Import your music") { onboarded = true; importing = true }.buttonStyle(.borderedProminent).controlSize(.large)
-                Button("Start with an empty library") { onboarded = true }.buttonStyle(.plain)
-            }.padding(36).frame(minWidth: 340, minHeight: 540).interactiveDismissDisabled()
+        .harmonyIntroduction(isPresented: Binding(get: { !onboarded }, set: { onboarded = !$0 })) {
+            HarmonyIntroduction {
+                lastVersion = version
+                tab = 1
+                onboarded = true
+            }
         }
-        .onAppear { if lastVersion.isEmpty { lastVersion = "0.1.0" } else if lastVersion != "0.1.0" { whatsNew = true; lastVersion = "0.1.0" } }
-        .sheet(isPresented: $whatsNew) { ChangelogView() }
+        .onAppear {
+            if onboarded && lastVersion.isEmpty { lastVersion = version }
+            if onboarded && lastVersion != version && currentRelease != nil { whatsNew = true }
+        }
+        .sheet(isPresented: $whatsNew, onDismiss: { lastVersion = version }) {
+            if let currentRelease { NavigationStack { ReleaseOverview(release: currentRelease) } }
+        }
+    }
+
+    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0" }
+    private var currentRelease: ReleaseCatalog.Release? { ReleaseCatalog.bundled?.releases.first { $0.version == version && !$0.highlights.isEmpty } }
+}
+
+extension View {
+    func harmonyIntroduction<Content: View>(isPresented: Binding<Bool>, @ViewBuilder content: @escaping () -> Content) -> some View {
+        #if os(iOS)
+        fullScreenCover(isPresented: isPresented, content: content)
+        #else
+        sheet(isPresented: isPresented, content: content)
+        #endif
+    }
+}
+
+struct HarmonyIntroduction: View {
+    var close: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var index = 0
+    private let steps = [
+        ("Bring your music", "Import audio from Files. Harmony keeps a local copy and leaves your originals intact.", "folder"),
+        ("Make a playlist", "Organize tracks in the Library. Songs you still need stay visible after importing a track list.", "music.note.list"),
+        ("Listen your way", "Open Now Playing for playback controls and lyrics. Your library works offline.", "headphones")
+    ]
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 24) {
+                Label("Harmony", systemImage: "waveform.circle.fill")
+                    .font(.largeTitle.bold()).foregroundStyle(Color.harmony)
+                ProgressView(value: Double(index + 1), total: Double(steps.count))
+                    .accessibilityLabel("Step \(index + 1) of \(steps.count)")
+                    .frame(maxWidth: 180)
+                VStack(spacing: 12) {
+                    Image(systemName: steps[index].2).font(.system(size: 36)).foregroundStyle(Color.harmony)
+                        .accessibilityHidden(true)
+                    Text(steps[index].0).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                    Text(steps[index].1).foregroundStyle(.secondary)
+                }
+                .id(index)
+                .transition(.opacity)
+                HStack {
+                    Button("Skip", action: close)
+                    Spacer()
+                    if index > 0 { Button("Back") { move(by: -1) } }
+                    Button(index == steps.count - 1 ? "Open Library" : "Continue") {
+                        if index == steps.count - 1 { close() } else { move(by: 1) }
+                    }.buttonStyle(.borderedProminent)
+                }.controlSize(.large)
+            }
+            .padding(28)
+            .frame(maxWidth: 460)
+            .frame(maxWidth: .infinity)
+            .multilineTextAlignment(.center)
+        }
+        .interactiveDismissDisabled()
+        #if os(macOS)
+        .frame(minWidth: 340, minHeight: 340)
+        #endif
+    }
+
+    private func move(by offset: Int) {
+        withAnimation(HarmonyMotion.stateChange(reduced: reduceMotion)) { index += offset }
     }
 }
 

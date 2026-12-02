@@ -9,6 +9,7 @@ struct SettingsView: View {
     @Environment(\.scenePhase) private var phase
     @State private var access = DeveloperAccess()
     @State private var importingBackup = false
+    @State private var replayingIntroduction = false
     @State private var revisions: [String: Int] = [:]
     var body: some View {
         Form {
@@ -28,6 +29,7 @@ struct SettingsView: View {
             }
             Section("About Harmony") {
                 NavigationLink { ChangelogView() } label: { Label("What’s New", systemImage: "sparkles") }
+                Button("Replay introduction", systemImage: "play.rectangle") { replayingIntroduction = true }
                 HStack { Text("Version"); Spacer(); Button("0.1.0 (1)") { access.tapVersion() }.buttonStyle(.plain).accessibilityHint("Tap three times for developer options") }
                 Text("Your music. In perfect harmony.\nOpenRecode · AGPL-3.0-only").font(.footnote).foregroundStyle(.secondary)
             }
@@ -42,6 +44,9 @@ struct SettingsView: View {
                 }
             }
         }.navigationTitle("Settings").toolbar { Button("Done") { dismiss() } }
+        .harmonyIntroduction(isPresented: $replayingIntroduction) {
+            HarmonyIntroduction { replayingIntroduction = false }
+        }
         .task { try? await model.account.reload() }
         .onChange(of: phase) { _, value in if value == .active { access.expire() } }
         .onDisappear { access.reset() }
@@ -117,17 +122,42 @@ struct ChangelogView: View {
         List {
             if let catalog = ReleaseCatalog.bundled {
                 ForEach(catalog.releases) { release in
-                    Section("\(release.version) · \(release.channel.capitalized) · \(release.date)") {
-                        ForEach(release.highlights.indices, id: \.self) { index in
-                            Label(release.highlights[index].title, systemImage: release.highlights[index].icon)
-                        }
-                        DisclosureGroup("Fixes & Improvements") { ForEach(release.fixes, id: \.self) { Text($0) } }
-                        DisclosureGroup("Compatibility & limitations") { ForEach(release.limitations, id: \.self) { Text($0) } }
-                    }
+                    Section("\(release.version) · \(release.channel.capitalized) · \(release.date)") { ReleaseSummary(release: release) }
                 }
             } else { Text("Release metadata is unavailable in this build.") }
             Section { Text("Unreleased development build. Full validation status is recorded in the project roadmap.").foregroundStyle(.secondary) }
         }.navigationTitle("What’s New")
+    }
+}
+struct ReleaseOverview: View {
+    let release: ReleaseCatalog.Release
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        List { ReleaseSummary(release: release) }
+            .navigationTitle("What’s New in \(release.version)")
+            .toolbar { Button("Done") { dismiss() } }
+    }
+}
+
+private struct ReleaseSummary: View {
+    let release: ReleaseCatalog.Release
+
+    var body: some View {
+        ForEach(Array(release.highlights.prefix(3).enumerated()), id: \.offset) { _, highlight in
+            Label(highlight.title, systemImage: highlight.icon)
+        }
+        NavigationLink("Full changelog") {
+            List {
+                Section("Features") {
+                    ForEach(Array(release.highlights.enumerated()), id: \.offset) { _, highlight in
+                        Label(highlight.title, systemImage: highlight.icon)
+                    }
+                }
+                Section("Fixes & Improvements") { ForEach(release.fixes, id: \.self) { Text($0) } }
+                Section("Compatibility") { ForEach(release.limitations, id: \.self) { Text($0) } }
+            }.navigationTitle("Harmony \(release.version)")
+        }
     }
 }
 struct IdeasView: View {

@@ -5,10 +5,12 @@ import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 const root=fileURLToPath(new URL('.',import.meta.url));const out=resolve(root,'dist');
 await rm(out,{recursive:true,force:true});await mkdir(out,{recursive:true});
-for(const name of ['index.html','guide.html','landing.js','style.css','manifest.webmanifest','app','assets'])await cp(join(root,name),join(out,name),{recursive:true});
+for(const name of ['index.html','guide.html','landing.js','releases.html','releases.js','style.css','manifest.webmanifest','app','assets'])await cp(join(root,name),join(out,name),{recursive:true});
 await cp(resolve(root,'../LICENSE'),join(out,'LICENSE.txt'));
+await cp(resolve(root,'../Sources/HarmonyApp/Resources/releases.json'),join(out,'releases.json'));
 const production = process.argv.includes('--production');
 if (production && process.argv.includes('--qa')) throw new Error('Choose either production or QA.');
+if (production) await rm(join(out, 'app/sample-library.js'));
 const publicURL = new URL(process.env.HARMONY_PUBLIC_URL || 'https://harmony.xcenter.it');
 if (publicURL.protocol !== 'https:' || publicURL.username || publicURL.password || publicURL.pathname !== '/' || publicURL.search || publicURL.hash) {
   throw new Error('HARMONY_PUBLIC_URL must be an HTTPS origin.');

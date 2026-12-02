@@ -20,7 +20,7 @@ export function initialRoute(path, remembered, deliberateLanding) {
   return remembered && !deliberateLanding ? 'app' : 'landing';
 }
 
-export function configureNavigation() {
+export function configureNavigation(onEnter = () => {}) {
   const landing = document.querySelector('#landing-view');
   const library = document.querySelector('#app-view');
   let suspendedDialog;
@@ -45,6 +45,7 @@ export function configureNavigation() {
         suspendedDialog = undefined;
       }
     }
+    if (inLibrary) onEnter();
   }
 
   const route = initialRoute(location.pathname, !isQA() && hasEntered(), history.state?.landing);
