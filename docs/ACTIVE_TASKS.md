@@ -54,3 +54,8 @@ Five-hour remaining usage 6%, reset 2026-12-04 18:28:48 CET. Under UADS §0 paus
 ## Backup verification resumed
 
 Five-hour usage recovered. H-05 predeployment checks now cover private upload scope, rejected stale account binding, protected file downloads, web audio and playlist round trip, and cancellation of an interrupted transfer. Native regression coverage checks audio integrity and idempotent restoration of audio, lyrics, ideas and playback. Stage the backend and account-enabled web export after local checks. Verify production with the already linked account and test only the authorized file scopes.
+
+
+## Backup deployment evidence
+
+X-Center serves web and backend commit d2e213b. The previous web symlink and stopped account container at 040b7c3 are available for rollback. Safari applied the waiting PWA update, signed into the existing X-Center ID registration and saved and restored an empty-library snapshot through Settings. The actual provider committed the manifest and served it back for checksum verification. Test fixtures cover nonempty audio and repeated playlists in web, and native audio, lyrics, ideas and playback restore. Local checks passed for 22 Swift, ten web and two backend tests. The native matrix is [run 47405709139](https://github.com/Xarber/Harmony/actions/runs/47405709139). Live private audio transfer, native runtime and global Files upload remain unverified. A live global Files test on this account requires authorizing the separate Files permission.
