@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-export async function accountRequest(path = '', {method = 'GET', data, revision} = {}) {
+export async function accountRequest(path = '', {method = 'GET', data, revision, binding} = {}) {
   const headers = {Accept: 'application/json'};
   if (data !== undefined) headers['Content-Type'] = 'application/json';
   if (revision !== undefined) headers['If-Match'] = `"${revision}"`;
+  if (binding) headers['X-Harmony-Session'] = binding;
   const response = await fetch('/api/account' + path, {
     method, headers, credentials: 'same-origin', cache: 'no-store',
     body: data === undefined ? undefined : JSON.stringify(data)
@@ -26,12 +27,8 @@ export async function startAccount(files = false) {
 }
 
 export async function saveAccountFile(blob, name) {
-  if (blob.size > 10_000_000) throw new Error('Save files up to 10 MB to X-Center Files.');
-  const content = await new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).split(',')[1]);
-    reader.onerror = () => reject(new Error('Could not read the audio file.'));
-    reader.readAsDataURL(blob);
-  });
-  await accountRequest('/files', {method: 'POST', data: {name, content}});
+  const {uploadFile} = await import('./account-backup.js');
+  const account = await accountRequest();
+  if (!account.signedIn || !account.files) throw Error('Enable X-Center Files first.');
+  await uploadFile(blob, name, true, account.binding);
 }

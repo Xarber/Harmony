@@ -108,6 +108,22 @@ function renderAccount(content) {
    settings.append(node('p','Save private copies to X-Center ID or read the copies on this device. Library records include tracks, playlists and lyrics. Audio can be saved individually to X-Center Files.'));
    const syncActions = node('div','','toolbar');
    settings.append(syncActions, status);
+   const backupBinding = account.binding;
+   syncActions.append(button('Back up all library data',null,run(async()=>{
+     if (!backupBinding) throw Error('Reload Harmony and sign in again.');
+     if (!confirm('Save the entire local library, audio, playlists, ideas and settings to your private X-Center ID storage?')) return '';
+     const {saveBackup} = await import('./account-backup.js');
+     return saveBackup(db,localStorage.getItem(themeKey)||'system',text=>{status.textContent=text;},backupBinding);
+   })),button('Restore full library backup',null,run(async()=>{
+     if (!backupBinding) throw Error('Reload Harmony and sign in again.');
+     if (!player.audio.paused || importing) throw Error('Pause playback and finish importing first.');
+     const {restoreBackup} = await import('./account-backup.js');
+     const result = await restoreBackup(db,text=>{status.textContent=text;},backupBinding);
+     [tracks,playlists] = await Promise.all([db.all('tracks'),db.all('playlists')]);
+     const appearance = document.querySelector('[aria-label="Appearance"]');
+     if (appearance) appearance.value=localStorage.getItem(themeKey)||'system';
+     return result;
+   })));
    if (!account.files) {
      syncActions.append(button('Enable X-Center Files',null,run(() => startAccount(true))));
    }

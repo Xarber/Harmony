@@ -2,6 +2,8 @@
 import {createHash, randomBytes, timingSafeEqual} from 'node:crypto';
 import {createServer} from 'node:http';
 import {pathToFileURL} from 'node:url';
+import {Readable} from 'node:stream';
+import {pipeline} from 'node:stream/promises';
 import * as oidc from 'openid-client';
 
 const issuer = 'https://id.xcenter.it';
@@ -74,7 +76,7 @@ export function createAccountServer({origin, clientID, authorize, exchange, refr
     const id = opaque();
     const lifetime = verified.refreshToken ? idleSeconds : seconds;
     sessions.delete(previousSession);
-    sessions.set(id, {...verified, accessExpires: Date.now() + seconds * 1000, expires: Date.now() + lifetime * 1000});
+    sessions.set(id, {...verified, binding: opaque(), accessExpires: Date.now() + seconds * 1000, expires: Date.now() + lifetime * 1000});
     return {id, lifetime};
   };
   const transactionFor = (files, session) => ({
@@ -250,7 +252,7 @@ export function createAccountServer({origin, clientID, authorize, exchange, refr
       if (req.method === 'GET' && url.pathname === '/api/account') {
         if (!active) return json(200, {signedIn: false});
         const {picture, ...profile} = active.profile ?? {name: active.name};
-        return json(200, {signedIn: true, clientID, ...profile,
+        return json(200, {signedIn: true, clientID, binding: active.binding, ...profile,
           picture: picture ? '/api/account/avatar' : null, files: active.scopes.includes('files_write')});
       }
       if (req.method === 'GET' && url.pathname === '/api/account/avatar') {
@@ -277,6 +279,54 @@ export function createAccountServer({origin, clientID, authorize, exchange, refr
 
       const collection = /^\/api\/account\/sync\/(settings|records|native-records)$/.exec(url.pathname)?.[1];
       const upload = req.method === 'POST' && url.pathname === '/api/account/files';
+      const container = /^\/api\/account\/(app-files|global-files)(\/uploads(?:\/[0-9a-f-]{36})?|\/[0-9a-f-]{36})?$/.exec(url.pathname);
+      if (container) {
+        if (!active) throw new RequestError(401, 'Sign in to X-Center ID.');
+        if (req.headers['x-harmony-session'] && req.headers['x-harmony-session'] !== active.binding) {
+          throw new RequestError(409, 'The signed-in account changed. Start again.');
+        }
+        const global = container[1] === 'global-files';
+        const suffix = container[2] ?? '';
+        const transfer = suffix.startsWith('/uploads');
+        const allowed = transfer
+          ? (suffix === '/uploads' ? ['POST'] : ['GET','PUT','POST','DELETE'])
+          : (global ? [] : ['GET']);
+        if (!allowed.includes(req.method)) throw new RequestError(405, 'Operation unavailable.');
+        if (!active.scopes.includes(global ? 'files_write' : 'app_data')) throw new RequestError(403, 'X-Center ID permission is required.');
+        const headers = {Authorization: `Bearer ${active.accessToken}`};
+        let body;
+        if (['POST','PUT'].includes(req.method)) {
+          const input = await readJSON(req, req.method === 'PUT' ? 701_000 : 4096);
+          if (!input || typeof input !== 'object' || Array.isArray(input)) throw new RequestError(400, 'Invalid upload.');
+          if (suffix === '/uploads') {
+            const {name,size} = input;
+            if (typeof name !== 'string' || !name.trim() || name.length > 200 || /[\\/\x00-\x1f]/.test(name) ||
+                !Number.isSafeInteger(size) || size < 1 || size > 2_000_000_000) throw new RequestError(400, 'Invalid file.');
+            body = JSON.stringify({name,size,...(global ? {} : {browseable:false})});
+          } else {
+            body = JSON.stringify(req.method === 'PUT' ? {position:input.position,content:input.content} : {});
+          }
+          headers['Content-Type'] = 'application/json';
+        }
+        const path = (global ? '/v1/files' : `/v1/apps/${encodeURIComponent(clientID)}/files`) + suffix;
+        const query = new URLSearchParams();
+        if (!suffix && url.searchParams.has('cursor')) query.set('cursor',url.searchParams.get('cursor'));
+        if (!transfer && suffix && url.searchParams.get('metadata') === '1') query.set('metadata','1');
+        const binary = !transfer && suffix && !query.has('metadata');
+        const reply = await upstream(issuer + path + (query.size ? '?' + query : ''), {
+          method:req.method, headers, body, redirect:'error', signal:AbortSignal.timeout(binary ? 300_000 : 30_000)
+        });
+        if (!reply.ok) {
+          await reply.body?.cancel();
+          throw new RequestError(reply.status >= 400 && reply.status < 500 ? reply.status : 502,'X-Center ID file operation failed.');
+        }
+        if (binary) {
+          if (!reply.body) throw new RequestError(502,'File unavailable.');
+          res.writeHead(200, {'Content-Type':'application/octet-stream','Content-Disposition':'attachment'});
+          return await pipeline(Readable.fromWeb(reply.body),res);
+        }
+        return json(200,await reply.json());
+      }
       if (!upload && !(collection && ['GET', 'PUT'].includes(req.method))) throw new RequestError(404, 'Route unavailable.');
       if (!active) throw new RequestError(401, 'Sign in to X-Center ID.');
       const scope = upload ? 'files_write' : 'app_data';
@@ -313,7 +363,8 @@ export function createAccountServer({origin, clientID, authorize, exchange, refr
       if (!Number.isSafeInteger(record.revision) || record.revision < 1) throw new RequestError(502, 'Invalid sync revision.');
       return json(200, {data: record.data, revision: record.revision});
     } catch (error) {
-      json(error instanceof RequestError ? error.status : 502, {error: error instanceof RequestError ? error.message : 'Account service unavailable.'});
+      if (res.headersSent) res.destroy();
+      else json(error instanceof RequestError ? error.status : 502, {error: error instanceof RequestError ? error.message : 'Account service unavailable.'});
     }
   });
   server.on('close', () => clearInterval(timer));

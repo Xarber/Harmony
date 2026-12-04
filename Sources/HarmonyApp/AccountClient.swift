@@ -17,6 +17,7 @@ import AppKit
         let name: String?
         let username: String?
         let clientID: String?
+        let binding: String?
         let picture: String?
         let verified: Bool?
         let administrator: Bool?
@@ -89,14 +90,20 @@ import AppKit
         }
     }
 
-    private func request(_ path: String, method: String = "GET", data: Data? = nil, revision: Int? = nil) async throws -> (Data, Int) {
-        var request = URLRequest(url: origin.appending(path: "/api/account" + path))
+    private func makeRequest(_ path: String, method: String = "GET", data: Data? = nil, revision: Int? = nil, binding: String? = nil) -> URLRequest {
+        var request = URLRequest(url: URL(string: "/api/account" + path, relativeTo: origin)!)
         request.httpMethod = method
         request.httpBody = data
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if data != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         if let revision { request.setValue("\"\(revision)\"", forHTTPHeaderField: "If-Match") }
+        if let binding { request.setValue(binding, forHTTPHeaderField: "X-Harmony-Session") }
+        return request
+    }
+
+    private func request(_ path: String, method: String = "GET", data: Data? = nil, revision: Int? = nil, binding: String? = nil) async throws -> (Data, Int) {
+        let request = makeRequest(path, method: method, data: data, revision: revision, binding: binding)
         let (body, response) = try await network.data(for: request)
         guard let response = response as? HTTPURLResponse, response.url?.host == origin.host else {
             throw Failure.message("Harmony account service unavailable.")
@@ -219,12 +226,82 @@ import AppKit
     }
 
     func saveFile(_ url: URL, name: String) async throws {
+        guard let binding = profile?.binding, profile?.files == true else { throw Failure.message("Enable X-Center Files first.") }
+        _ = try await upload(url, name: name, global: true, binding: binding)
+    }
+
+    struct StoredFile: Codable {
+        let id: UUID
+        let name: String
+        let size: Int
+        let sha256: String
+    }
+    private struct FilePage: Decodable {
+        let files: [StoredFile]
+        let nextCursor: UUID?
+    }
+    private struct Transfer: Decodable {
+        let id: UUID
+        let chunkSize: Int
+    }
+    private struct Receipt: Decodable { let id: UUID }
+    private struct Progress: Decodable { let received: Int }
+
+    func appFiles(binding: String) async throws -> [StoredFile] {
+        var files: [StoredFile] = []
+        var cursor: UUID?
+        repeat {
+            let path = "/app-files" + (cursor.map { "?cursor=" + $0.uuidString.lowercased() } ?? "")
+            let page = try JSONDecoder().decode(FilePage.self, from: await request(path, binding: binding).0)
+            files.append(contentsOf: page.files)
+            guard files.count <= 100_000, page.nextCursor == nil || page.nextCursor != cursor else {
+                throw Failure.message("X-Center ID file list is too large.")
+            }
+            cursor = page.nextCursor
+        } while cursor != nil
+        return files
+    }
+
+    func upload(_ url: URL, name: String, global: Bool = false, binding: String) async throws -> UUID {
         let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-        guard size > 0, size <= 10_000_000 else { throw Failure.message("Choose audio up to 10 MB to save to X-Center Files.") }
-        let audio = try Data(contentsOf: url)
-        guard audio.count <= 10_000_000 else { throw Failure.message("The audio file is too large.") }
-        let body = try JSONEncoder().encode(["name": name, "content": audio.base64EncodedString()])
-        _ = try await request("/files", method: "POST", data: body)
+        guard size > 0 && size <= 2_000_000_000 else { throw Failure.message("File size is unsupported.") }
+        let path = global ? "/global-files/uploads" : "/app-files/uploads"
+        let data = try JSONSerialization.data(withJSONObject: ["name":name,"size":size])
+        let transfer = try JSONDecoder().decode(Transfer.self, from: await request(path, method:"POST", data:data, binding:binding).0)
+        let route = path + "/" + transfer.id.uuidString.lowercased()
+        do {
+            guard (1...524288).contains(transfer.chunkSize) else { throw Failure.message("Invalid upload chunk size.") }
+            let file = try FileHandle(forReadingFrom: url)
+            defer { try? file.close() }
+            var position = 0
+            while position < size {
+                try Task.checkCancellation()
+                let length = min(transfer.chunkSize,size-position)
+                guard let bytes = try file.read(upToCount:length), bytes.count == length else { throw Failure.message("File changed during backup.") }
+                let chunk = try JSONSerialization.data(withJSONObject:["position":position,"content":bytes.base64EncodedString()])
+                let progress = try JSONDecoder().decode(Progress.self, from: await request(route,method:"PUT",data:chunk,binding:binding).0)
+                position += length
+                guard progress.received == position else { throw Failure.message("Unexpected upload position.") }
+            }
+            let receipt = try JSONDecoder().decode(Receipt.self, from: await request(route,method:"POST",data:Data("{}".utf8),binding:binding).0)
+            guard receipt.id == transfer.id else { throw Failure.message("Invalid upload receipt.") }
+            return receipt.id
+        } catch {
+            _ = try? await request(route,method:"DELETE",binding:binding)
+            throw error
+        }
+    }
+
+    func download(_ file: StoredFile, to destination: URL, binding: String) async throws {
+        var request = makeRequest("/app-files/" + file.id.uuidString.lowercased(), binding:binding)
+        request.timeoutInterval = 300
+        let (temporary, response) = try await network.download(for:request)
+        defer { try? FileManager.default.removeItem(at:temporary) }
+        guard let response = response as? HTTPURLResponse, response.statusCode == 200, response.url?.host == origin.host,
+              try temporary.resourceValues(forKeys:[.fileSizeKey]).fileSize == file.size else {
+            throw Failure.message("Private account file unavailable.")
+        }
+        try FileManager.default.moveItem(at:temporary,to:destination)
     }
 
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {

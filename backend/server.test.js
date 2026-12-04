@@ -68,7 +68,9 @@ test('binds account data and file writes to a consumed issuer session', async t 
   assert.match(connected.headers.get('location'), /connected$/);
   const session = sessionFrom(connected);
   const signedIn = {headers:{Cookie:session}};
-  assert.deepEqual(await (await get('',signedIn)).json(), {
+  const {binding,...profile} = await (await get('',signedIn)).json();
+  assert.match(binding,/^[\w-]{43}$/);
+  assert.deepEqual(profile, {
     signedIn:true, clientID:'test-client', name:'Test Listener', givenName:'Test', familyName:'Listener',
     username:'listener', picture:'/api/account/avatar', files:false, verified:true, administrator:false
   });

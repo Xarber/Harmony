@@ -2,6 +2,7 @@
 import Foundation
 import AVFoundation
 import CryptoKit
+import ImageIO
 
 public struct ImportResult: Sendable { public var track: Track; public var duplicate: Bool }
 
@@ -157,6 +158,46 @@ public actor LibraryStore {
             for playlist in backup.playlists where !existingPlaylists.contains(playlist.id) { try save(playlist) }
         }; return added
     }
+    public func restoreAccountMedia(_ media: AccountLibrarySnapshot.Media, from source: URL) async throws {
+        guard var track = try self.track(media.trackID), try Self.digest(source) == media.sha256,
+              try source.resourceValues(forKeys:[.fileSizeKey]).fileSize == media.size else {
+            throw HarmonyError.invalid("Account media did not match the backup.")
+        }
+        if media.kind == "artwork" {
+            guard track.artworkPath == nil else { return }
+            guard media.size < 15_000_000, CGImageSourceCreateWithURL(source as CFURL,nil) != nil else {
+                throw HarmonyError.invalid("Invalid backup artwork.")
+            }
+            let path = "Artwork/\(UUID()).image"
+            try FileManager.default.copyItem(at:source,to:managedURL(path))
+            track.artworkPath = path
+            try saveTrack(track)
+            return
+        }
+        guard media.kind == "audio", !CodecRegistry.requiresConversion(source.pathExtension) else {
+            throw HarmonyError.invalid("Unsupported backup audio.")
+        }
+        if try !db.rows("SELECT track_id FROM audio_files WHERE sha256=?", [media.sha256]).isEmpty { return }
+        let asset = AVURLAsset(url:source)
+        guard try await asset.load(.isPlayable), try await !asset.loadTracks(withMediaType:.audio).isEmpty else {
+            throw HarmonyError.invalid("Invalid backup audio.")
+        }
+        if try !db.rows("SELECT track_id FROM audio_files WHERE sha256=?", [media.sha256]).isEmpty { return }
+        guard try self.track(media.trackID) != nil else { throw HarmonyError.invalid("Track was removed during restore.") }
+        let relative = "Audio/\(UUID()).\(source.pathExtension)"
+        let destination = try managedURL(relative)
+        try FileManager.default.copyItem(at:source,to:destination)
+        let file = AudioFile(trackID:media.trackID,relativePath:relative,originalName:media.name,
+            sha256:media.sha256,byteCount:Int64(media.size),container:source.pathExtension)
+        do {
+            try db.execute("INSERT INTO audio_files(id,track_id,sha256,json) VALUES(?,?,?,?)",
+                [file.id.uuidString,media.trackID.uuidString,media.sha256,try encode(file)])
+        } catch {
+            try? FileManager.default.removeItem(at:destination)
+            throw error
+        }
+    }
+
     func resetHistory() throws {
         try db.transaction {
             for var value in try tracks(limit: 100_000) { value.playCount = 0; value.lastPlayedAt = nil; try saveTrack(value) }

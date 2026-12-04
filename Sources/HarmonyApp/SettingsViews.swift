@@ -10,6 +10,9 @@ struct SettingsView: View {
     @State private var access = DeveloperAccess()
     @State private var importingBackup = false
     @State private var replayingIntroduction = false
+    @State private var backupStatus = ""
+    @State private var backupRunning = false
+    @State private var backupConfirmation: String?
     @State private var revisions: [String: Int] = [:]
     var body: some View {
         Form {
@@ -84,6 +87,12 @@ struct SettingsView: View {
             revisions.removeAll()
         }) {
             DisclosureGroup("Syncing options") {
+                if !model.isQA {
+                    Button("Back up all library data",systemImage:"icloud.and.arrow.up") { backupConfirmation = "save" }
+                    Button("Restore full library backup",systemImage:"icloud.and.arrow.down") { backupConfirmation = "restore" }
+                    Text(backupStatus).font(.caption)
+                }
+
                 Text("Private copies are stored in X-Center ID. Save individual audio files to X-Center Files.")
                     .foregroundStyle(.secondary)
                 if model.account.profile?.files != true {
@@ -124,7 +133,26 @@ struct SettingsView: View {
                     }
                 }
             }
-            .disabled(model.account.working)
+            .disabled(model.account.working || backupRunning || model.isQA)
+            .confirmationDialog("Private X-Center ID library backup", isPresented: Binding(
+                get: { backupConfirmation != nil }, set: { if !$0 { backupConfirmation = nil } }
+            ), titleVisibility: .visible) {
+                Button(backupConfirmation == "save" ? "Save full backup" : "Restore and merge") {
+                    let saving = backupConfirmation == "save"
+                    backupConfirmation = nil
+                    backupRunning = true
+                    Task {
+                        defer { backupRunning = false }
+                        do {
+                            if saving { try await AccountLibraryBackup.save(model:model) { backupStatus = $0 } }
+                            else { try await AccountLibraryBackup.restore(model:model) { backupStatus = $0 } }
+                            backupStatus = saving ? "Full backup saved to X-Center ID." : "Library backup restored."
+                        } catch { backupStatus = error.localizedDescription }
+                    }
+                }
+            } message: {
+                Text("The backup includes audio, artwork, playlists, lyrics, ideas, settings and listening state. Restore merges missing entries.")
+            }
         }
     }
 

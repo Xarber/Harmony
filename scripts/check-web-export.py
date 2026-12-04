@@ -27,7 +27,10 @@ for device, viewport in captures["viewports"].items():
         expected = (viewport["width"], viewport["height"])
         if header[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack(">II", header[16:24]) != expected:
             raise SystemExit(f"Screenshot format or dimensions do not match the manifest: {name}")
-size = sum(file.stat().st_size for file in export.rglob("*.js") if file.name != "sw.js")
+# The account backup module is loaded only by an explicit cloud action.
+lazy_modules = {"app/account-backup.js"}
+size = sum(file.stat().st_size for file in export.rglob("*.js")
+           if file.name != "sw.js" and file.relative_to(export).as_posix() not in lazy_modules)
 limit = budget["web"]["initialJavaScriptBytes"]
 if size > limit:
     raise SystemExit(f"JavaScript budget exceeded: {size} of {limit} bytes")
