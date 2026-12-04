@@ -169,9 +169,14 @@ public actor LibraryStore {
                 throw HarmonyError.invalid("Invalid backup artwork.")
             }
             let path = "Artwork/\(UUID()).image"
-            try FileManager.default.copyItem(at:source,to:managedURL(path))
+            let destination = try managedURL(path)
+            try FileManager.default.copyItem(at:source,to:destination)
             track.artworkPath = path
-            try saveTrack(track)
+            do { try saveTrack(track) }
+            catch {
+                try? FileManager.default.removeItem(at:destination)
+                throw error
+            }
             return
         }
         guard media.kind == "audio", !CodecRegistry.requiresConversion(source.pathExtension) else {

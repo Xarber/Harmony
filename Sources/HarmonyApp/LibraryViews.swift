@@ -174,7 +174,7 @@ struct TrackRow: View {
                 Button("Export audio", systemImage: "square.and.arrow.up") { model.perform { if let url = try await model.store?.exportAudio(track.id) { let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
                     guard size < 256_000_000 else { throw HarmonyError.unsupported("In-app file export is limited to 256 MB in this preview. The managed original is preserved.") }
                     let data = try Data(contentsOf: url); model.export(data, name: "\(track.title).\(url.pathExtension)", type: .audio) } } }
-                if model.account.profile?.files == true {
+                if !model.isQA, model.account.profile?.files == true {
                     Button("Save audio to X-Center Files", systemImage: "folder.badge.plus") {
                         model.perform {
                             guard let url = try await model.store?.audioURL(for: track.id) else {

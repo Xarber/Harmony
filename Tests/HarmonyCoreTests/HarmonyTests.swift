@@ -144,6 +144,34 @@ private func tone(_ root: URL, duration: Double = 2) throws -> URL {
         #expect(try await restored.audioURL(for: track.id) == nil)
         #expect(try await restored.playlists()[0].entries.count == 2)
     }
+    @Test func accountBackupRestoresAudioLyricsAndIdeas() async throws {
+        let root = try temporary(); defer { try? FileManager.default.removeItem(at: root) }
+        let original = try tone(root)
+        let store = try LibraryStore(root: root.appendingPathComponent("Original"))
+        let track = try await store.importAudio(original).track
+        try await store.saveLyrics(LyricsDocument(raw: "Original words"), for: track.id)
+        try await store.saveIdea(Idea(title:"Original idea"))
+        var playback = PlaybackQueue()
+        playback.replace([track.id, track.id])
+        try await store.setState(playback, key:"playback")
+        var snapshot = try await store.accountSnapshot(theme:"dark")
+        let file = try #require(try await store.files(for:track.id).first)
+        let media = AccountLibrarySnapshot.Media(trackID:track.id,kind:"audio",name:file.originalName,
+            sha256:file.sha256,fileID:UUID(),size:Int(file.byteCount))
+        snapshot.media = [media]
+        let restored = try LibraryStore(root: root.appendingPathComponent("Restored"))
+        try await restored.restoreAccountSnapshot(snapshot)
+        var corrupt = media
+        corrupt.sha256 = String(repeating:"0",count:64)
+        await #expect(throws: HarmonyError.self) { try await restored.restoreAccountMedia(corrupt,from:original) }
+        try await restored.restoreAccountMedia(media,from:original)
+        try await restored.restoreAccountMedia(media,from:original)
+        #expect(try await restored.files(for:track.id).map(\.sha256) == [file.sha256])
+        #expect(try await restored.lyrics(for:track.id)?.raw == "Original words")
+        #expect(try await restored.ideas().map(\.title) == ["Original idea"])
+        #expect(try await restored.state(PlaybackQueue.self,key:"playback")?.items.map(\.trackID) == [track.id,track.id])
+    }
+
     @Test func ideasMergeAndLyricsRevisionPersistence() async throws {
         let root = try temporary(); defer { try? FileManager.default.removeItem(at: root) }
         let store = try LibraryStore(root: root.appendingPathComponent("Library"))

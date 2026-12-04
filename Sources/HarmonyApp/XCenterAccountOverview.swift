@@ -89,7 +89,7 @@ public struct AccountOverview<Settings: View>: View {
             }
             .disabled(busy)
         }
-        .onChange(of: profile == nil) { signedOut in
+        .onChange(of: profile == nil) { _, signedOut in
             if signedOut { details = false }
         }
     }

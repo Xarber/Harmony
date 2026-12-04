@@ -59,7 +59,7 @@ async function downloadFile(descriptor,binding) {
 export async function saveBackup(db, theme, progress, binding) {
   if (db.name !== 'harmony-web-v1') throw Error('Sample data cannot be synchronized.');
   const [tracks,playlists,ideas,states,remote] = await Promise.all(['tracks','playlists','ideas','state'].map(store=>db.all(store)).concat(listFiles(binding)));
-  const available = new Map(remote.filter(f=>f.name.startsWith('harmony-audio-')).map(f=>[f.sha256,f]));
+  const available = new Map(remote.filter(f=>f.name===('harmony-audio-'+f.sha256) || f.name===('harmony-media-'+f.sha256)).map(f=>[f.sha256,f]));
   let done = 0;
   const audio = [];
   for (const track of tracks) {
@@ -111,7 +111,9 @@ export async function restoreBackup(db, progress, binding) {
   if (!await db.get('state','playback')) {
     const playback = snapshot.states.find(state=>state.id==='playback');
     if (playback && Array.isArray(playback.queue)) {
-      const remoteIDs = new Map(snapshot.tracks.map(track=>[track.id,byHash.get(track.hash)?.id]));
+      const restored = await db.all('tracks');
+      const playable = new Map(restored.filter(track=>!track.metadataOnly).map(track=>[track.hash,track.id]));
+      const remoteIDs = new Map(snapshot.tracks.map(track=>[track.id,playable.get(track.hash)]));
       const queue = playback.queue.map(id=>remoteIDs.get(id)).filter(Boolean);
       if (queue.length) {
         const index = Number.isSafeInteger(playback.index) ? Math.max(0,Math.min(queue.length-1,playback.index)) : 0;

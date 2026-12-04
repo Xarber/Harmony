@@ -282,7 +282,7 @@ export function createAccountServer({origin, clientID, authorize, exchange, refr
       const container = /^\/api\/account\/(app-files|global-files)(\/uploads(?:\/[0-9a-f-]{36})?|\/[0-9a-f-]{36})?$/.exec(url.pathname);
       if (container) {
         if (!active) throw new RequestError(401, 'Sign in to X-Center ID.');
-        if (req.headers['x-harmony-session'] && req.headers['x-harmony-session'] !== active.binding) {
+        if (req.headers['x-harmony-session'] !== active.binding) {
           throw new RequestError(409, 'The signed-in account changed. Start again.');
         }
         const global = container[1] === 'global-files';

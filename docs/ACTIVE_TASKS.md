@@ -49,3 +49,8 @@ H-05: AccountOverview at 040b7c3 is deployed and pushed. Live Safari showed name
 Full-backup development adds explicit app-container backups for web and SwiftUI, chunked private file transport and global Files uploads, validated media hashes, current metadata, lyrics, playlists, ideas, appearance and playback state. Existing local data is preserved. This implementation is pending targeted regression verification and deployment. Local Swift compile and 21 existing tests, nine web tests, two backend tests and production export validation passed; these did not exercise the complete new transfer or restore paths. Web and native backup formats remain distinct.
 
 Five-hour remaining usage 6%, reset 2026-12-04 18:28:48 CET. Under UADS §0 pause new work. Next: add focused backend file-scope and transfer tests, web full-backup/restore roundtrip tests and native snapshot/media restore tests; guard native QA global Files action; review conflict and interrupted transfer behavior, then build and stage the backend and enabled web export after §8. Verify live full backup and restore using isolated authorized data, then push to testing and check the native matrix. Preserve the already working public AccountOverview.
+
+
+## Backup verification resumed
+
+Five-hour usage recovered. H-05 predeployment checks now cover private upload scope, rejected stale account binding, protected file downloads, web audio and playlist round trip, and cancellation of an interrupted transfer. Native regression coverage checks audio integrity and idempotent restoration of audio, lyrics, ideas and playback. Stage the backend and account-enabled web export after local checks. Verify production with the already linked account and test only the authorized file scopes.

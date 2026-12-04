@@ -30,6 +30,11 @@ test('binds account data and file writes to a consumed issuer session', async t 
       return {refreshToken:'refresh-2',accessToken:'renewed-token',expiresIn:300};
     },
     upstream: async (url, options) => {
+      if (url.includes('/files/uploads')) {
+        calls.push({url,...options});
+        return Response.json({id:'c'.repeat(36),chunkSize:524288});
+      }
+      if (url.endsWith('/'+'c'.repeat(36))) return new Response('private audio');
       if (url.endsWith('/avatar')) {
         assert.equal(options.headers.Authorization, 'Bearer provider-token');
         assert.equal(options.redirect, 'error');
@@ -79,6 +84,16 @@ test('binds account data and file writes to a consumed issuer session', async t 
   assert.equal(avatar.headers.get('content-type'),'image/jpeg');
   assert.equal((await avatar.arrayBuffer()).byteLength,4);
   assert.equal(normalizedProfile({picture:'https://example.com/avatar'}).picture,undefined);
+  const fileHeaders = {'X-Harmony-Session':binding};
+  assert.equal((await post('/app-files/uploads',{name:'backup',size:10},session)).status,409);
+  assert.equal((await post('/global-files/uploads',{name:'backup',size:10},session,'POST',fileHeaders)).status,403);
+  const privateUpload = await post('/app-files/uploads',{name:'backup',size:10,browseable:true},session,'POST',fileHeaders);
+  assert.equal(privateUpload.status,200);
+  assert.equal(calls.at(-1).url,'https://id.xcenter.it/v1/apps/test-client/files/uploads');
+  assert.deepEqual(JSON.parse(calls.pop().body),{name:'backup',size:10,browseable:false});
+  const download = await get('/app-files/'+'c'.repeat(36),{headers:{Cookie:session,...fileHeaders}});
+  assert.equal(download.headers.get('content-type'),'application/octet-stream');
+  assert.equal(await download.text(),'private audio');
   assert.match((await callback(tx)).headers.get('location'), /failed$/);
   assert.equal((await post('/files', {name:'track.wav',content:'YQ=='}, session)).status, 403);
   assert.equal((await post('/sync/settings', {theme:'dark'}, session, 'PUT')).status, 428);
@@ -92,6 +107,10 @@ test('binds account data and file writes to a consumed issuer session', async t 
   nextSubject = 'first';
   const files = await start(true,session);
   const allowed = sessionFrom(await callback(files,files.state,session));
+  const allowedProfile = await (await get('',{headers:{Cookie:allowed}})).json();
+  assert.equal((await post('/global-files/uploads',{name:'track.wav',size:10},allowed,'POST',fileHeaders)).status,409);
+  assert.equal((await post('/global-files/uploads',{name:'track.wav',size:10},allowed,'POST',{'X-Harmony-Session':allowedProfile.binding})).status,200);
+  assert.equal(calls.at(-1).url,'https://id.xcenter.it/v1/files/uploads');
   assert.equal((await get('/sync/settings',{headers:{Cookie:session}})).status, 401);
   assert.equal((await post('/files',{name:'../track.wav',content:'YQ=='},allowed)).status, 400);
   assert.equal((await post('/files',{name:'track.wav',content:'YQ=='},allowed)).status, 200);
