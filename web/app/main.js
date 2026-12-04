@@ -9,6 +9,7 @@ import {accountRequest,startAccount,saveAccountFile} from './account.js';
 import {configureInstallation} from './installation.js';
 import {configureNavigation, hasEntered} from './navigation.js';
 import {configureIntroduction} from './introduction.js';
+import './xcenter-id/account-overview.js';
 const $=selector=>document.querySelector(selector);
 configureInstallation($('#install-web-app'), $('#install-web-note'));
 const qa=!config.production && new URLSearchParams(location.search).get('qa')==='1';
@@ -79,68 +80,77 @@ $('#preview-button').onclick=()=>safe(reviewPlaylist);
 $('#playlist-form').oninput=event=>{dirty=true;if(event.target.name==='entries'){preview=[];$('#playlist-preview').replaceChildren();}};
 $('#playlist-form').onsubmit=event=>{event.preventDefault();safe(async()=>{if(!preview.length&&event.target.elements.entries.value.trim()){reviewPlaylist();message('Review the suggested matches, then save again.');return;}const name=event.target.elements.name.value.trim();if(!name)throw Error('Enter a playlist name.');await db.put('playlists',{id:crypto.randomUUID(),name,entries:preview});dirty=false;$('#playlist-dialog').close();await reload();message('Playlist saved. Track order and missing entries were preserved.');});};
 function renderAccount(content) {
- const section = card('X-Center ID', account?.signedIn
-   ? `Connected as ${account.name}.`
-   : 'Connect to save copies of selected data to your account.');
- const actions = node('div','','toolbar');
- section.append(actions);
- if (!account?.signedIn) {
-   actions.append(button('Sign in with X-Center ID',null,()=>startAccount()));
- } else {
-   if (!account.files) actions.append(button('Enable X-Center Files',null,()=>startAccount(true)));
-   const dashboard = node('a','Manage account and data','button');
-   dashboard.href = 'https://id.xcenter.it/';
-   actions.append(dashboard, button('Sign out',null,async()=>{
-     account = await accountRequest('/logout',{method:'POST'});
-     remoteRevisions.clear();
-     render();
-   }));
-   const copies = card('Account copies','Choose which settings or library records to send. Audio files are saved individually.');
+ if (!account) { content.append(card('X-Center ID','Checking your account…')); return; }
+ const overview = node('xcenter-account-overview');
+ overview.signIn = () => startAccount();
+ overview.signOut = async () => {
+   account = await accountRequest('/logout', {method:'POST'});
+   remoteRevisions.clear();
+   overview.querySelector('[slot=settings]')?.remove();
+   overview.profile = null;
+ };
+ if (account?.signedIn) {
+   overview.setAttribute('client-id', account.clientID);
+   overview.profile = account;
+   const settings = node('details');
+   settings.slot = 'settings';
+   settings.append(node('summary','Syncing options'));
+   const status = node('p');
+   status.setAttribute('role','status');
+   const run = action => async () => {
+     if (settings.getAttribute('aria-busy') === 'true') return;
+     settings.setAttribute('aria-busy','true');
+     status.textContent = '';
+     try { status.textContent = await action(); }
+     catch (error) { status.textContent = error.message; }
+     finally { settings.removeAttribute('aria-busy'); }
+   };
+   settings.append(node('p','Save private copies to X-Center ID or read the copies on this device. Library records include tracks, playlists and lyrics. Audio can be saved individually to X-Center Files.'));
    const syncActions = node('div','','toolbar');
-   copies.append(syncActions);
-   for (const category of ['settings','records']) {
+   settings.append(syncActions, status);
+   if (!account.files) {
+     syncActions.append(button('Enable X-Center Files',null,run(() => startAccount(true))));
+   }
+   for (const [category, label] of [['settings','settings'],['records','library records']]) {
      const path = '/sync/' + category;
-     syncActions.append(button(category === 'records' ? 'Merge account library records' : 'Read account settings',null,async()=>{
+     syncActions.append(button(category === 'records' ? 'Merge account library records' : 'Read account settings',null,run(async()=>{
        const record = await accountRequest(path);
        remoteRevisions.set(category,record?.revision ?? 0);
-       if (!record) return message('No account copy exists yet.');
+       if (!record) return 'No account copy exists yet.';
        if (category === 'settings') {
          const theme = record.data?.theme;
          if (!['system','light','dark'].includes(theme)) throw Error('Account appearance settings are invalid.');
          localStorage.setItem(themeKey,theme);
          document.documentElement.dataset.theme = theme;
-         render();
+         const appearance = document.querySelector('[aria-label="Appearance"]');
+         if (appearance) appearance.value = theme;
        } else {
          const [localTracks, localPlaylists] = await Promise.all([db.all('tracks'), db.all('playlists')]);
          const additions = planAccountMerge(record.data, localTracks, localPlaylists);
-         if (!additions.length) return message('No new library records found.');
-         if (!confirm(`Add ${additions.length} library records? Existing records will be preserved. Audio must be imported separately.`)) return;
-         remoteRevisions.delete(category);
+         if (!additions.length) return 'No new library records found.';
+         if (!confirm(`Add ${additions.length} library records? Audio must be imported separately.`)) return '';
          await db.write(additions.map(change => ({...change, addOnly: true})));
-         await reload();
+         [tracks,playlists] = await Promise.all([db.all('tracks'),db.all('playlists')]);
        }
-       message('Read the account copy.');
-     }));
-     syncActions.append(button('Save ' + category + ' to account',null,async()=>{
+       return 'Read the private X-Center ID copy.';
+     })));
+     syncActions.append(button('Save ' + label + ' to account',null,run(async()=>{
        const revision = remoteRevisions.get(category);
-       if (revision === undefined) {
-         const current = await accountRequest(path);
-         if (current) throw Error('Read the account copy before replacing it.');
-       }
+       if (revision === undefined && await accountRequest(path)) throw Error('Read the account copy before replacing it.');
        const data = category === 'settings'
          ? {schemaVersion:1,theme:localStorage.getItem(themeKey) || 'system'}
-         : {schemaVersion:1,tracks,playlists};
+         : {schemaVersion:1,tracks:await db.all('tracks'),playlists:await db.all('playlists')};
        await accountRequest(path,{method:'PUT',data,revision:revision ?? 0});
        remoteRevisions.delete(category);
-       message('Saved a private account copy.');
-     }));
+       return 'Saved to your private X-Center ID storage.';
+     })));
    }
-   section.append(copies);
+   overview.append(settings);
  }
- content.append(section);
+ content.append(overview);
 }
 function renderSettings(content){
- if (account) renderAccount(content);
+ if (config.accountEnabled && !qa) renderAccount(content);
  const appearance=card('Make it yours','Choose an appearance that feels at home.');const select=node('select');select.setAttribute('aria-label','Appearance');for(const name of ['system','light','dark'])select.append(new Option(name[0].toUpperCase()+name.slice(1),name));select.value=localStorage.getItem('harmony-theme')||'system';select.onchange=()=>{document.documentElement.dataset.theme=select.value;localStorage.setItem('harmony-theme',select.value);};appearance.append(select);content.append(appearance);
  const privacy=card('Your library stays here','Your browser stores your library. Keep your original files and exports in case browser storage is cleared.');privacy.append(button('Request persistent storage','shield',async()=>message(await navigator.storage?.persist?.()?'Persistent storage granted. Keep original files as a backup.':'This browser did not grant persistent storage. Keep original files as a backup.')));content.append(privacy);
  const portability=card('Take your collection with you','Export metadata and playlists. Audio is exported separately from each song’s download button.');portability.append(button('Export library metadata','download',()=>download(JSON.stringify({schemaVersion:1,project:'it.xarber.harmony.web',tracks,playlists},null,2),'Harmony-web-library.json')));content.append(portability);

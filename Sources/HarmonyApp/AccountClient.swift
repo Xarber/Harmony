@@ -15,6 +15,11 @@ import AppKit
     struct Profile: Decodable {
         let signedIn: Bool
         let name: String?
+        let username: String?
+        let clientID: String?
+        let picture: String?
+        let verified: Bool?
+        let administrator: Bool?
         let files: Bool?
     }
 
@@ -43,6 +48,7 @@ import AppKit
     private var browserAttempt: String?
     private var canceled = false
     private(set) var profile: Profile?
+    private(set) var pictureData: Data?
     private(set) var working = false
 
     override init() {
@@ -110,7 +116,13 @@ import AppKit
             token = nil
             try persist(nil)
         }
+        pictureData = nil
         profile = info
+        let session = token
+        if info.signedIn, info.picture == "/api/account/avatar",
+           let picture = try? await request("/avatar").0, token == session {
+            pictureData = picture
+        }
     }
 
     func connect(files: Bool = false) async throws {
@@ -187,6 +199,7 @@ import AppKit
         _ = try await request("/logout", method: "POST")
         token = nil
         profile = nil
+        pictureData = nil
         try persist(nil)
     }
 

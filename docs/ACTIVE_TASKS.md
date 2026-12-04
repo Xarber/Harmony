@@ -37,3 +37,7 @@ The independent account and onboarding implementation batch is committed through
 The public PWA is deployed at 4588af4. The staged rollback points to 588e8ec. See [the verification report](reports/2026-12-02-xcenter-and-onboarding.md) for Chromium and macOS results. Native packaging can now be checked via the existing GitHub Actions matrix after the testing push. Real account verification still depends on interactive sign-in.
 
 The public PWA is now 8b8ce7d. Safari applied the update and the production Chromium pass confirmed fresh, unfinished, and existing-user tour behavior. The macOS QA app confirmed tour replay, Back, Skip and opening verified Harmony consent. Build matrix 46829141957 passed all five jobs for ebc7b51. The follow-up build will validate the newer browser handoff and web migration commits independently.
+
+## 4 December AccountOverview
+
+H-05 follow-up. Replace the custom web and native account UI with the provider component, populate the authorized profile and photo, and nest private account copies and global Files controls under Syncing options. Backend integration tests cover normalized names, authenticated photo transport, logout, and denied anonymous access. Next stage the backend, build the production export, and verify the actual provider callback and Settings UI.

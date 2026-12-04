@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import test from 'node:test';
-import {createAccountServer} from './server.js';
+import {createAccountServer, normalizedProfile} from './server.js';
 
 test('binds account data and file writes to a consumed issuer session', async t => {
   const origin = 'https://harmony.xcenter.it';
@@ -17,7 +17,10 @@ test('binds account data and file writes to a consumed issuer session', async t 
       return 'https://id.xcenter.it/auth?state=' + tx.state;
     },
     exchange: async (_, tx) => ({
-      sub: nextSubject, name: 'Test user', scopes: tx.scopes.split(' '),
+      sub: nextSubject, profile: normalizedProfile({
+        preferred_username: 'listener', given_name: 'Test', family_name: 'Listener',
+        picture: 'https://id.xcenter.it/v1/profile/avatar', xcenter_verified: true
+      }), scopes: tx.scopes.split(' '),
       expiresIn: remember ? 30 : 300, accessToken: 'provider-token',
       refreshToken: remember ? 'refresh-1' : undefined
     }),
@@ -27,6 +30,11 @@ test('binds account data and file writes to a consumed issuer session', async t 
       return {refreshToken:'refresh-2',accessToken:'renewed-token',expiresIn:300};
     },
     upstream: async (url, options) => {
+      if (url.endsWith('/avatar')) {
+        assert.equal(options.headers.Authorization, 'Bearer provider-token');
+        assert.equal(options.redirect, 'error');
+        return new Response(new Uint8Array([255,216,255,217]), {headers:{'Content-Type':'image/jpeg'}});
+      }
       calls.push({url, ...options});
       return Response.json({revision:1,data:{theme:'dark'}});
     }
@@ -52,12 +60,23 @@ test('binds account data and file writes to a consumed issuer session', async t 
   const sessionFrom = result => result.headers.getSetCookie().find(value => value.startsWith('__Host-harmony-session')).split(';')[0];
 
   assert.equal((await get('/sync/settings')).status, 401);
+  assert.equal((await get('/avatar')).status, 401);
   assert.equal((await get('/start', {method:'POST'})).status, 403);
   const tx = await start(false);
   assert.match((await callback(tx,'wrong')).headers.get('location'), /failed$/);
   const connected = await callback(tx);
   assert.match(connected.headers.get('location'), /connected$/);
   const session = sessionFrom(connected);
+  const signedIn = {headers:{Cookie:session}};
+  assert.deepEqual(await (await get('',signedIn)).json(), {
+    signedIn:true, clientID:'test-client', name:'Test Listener', givenName:'Test', familyName:'Listener',
+    username:'listener', picture:'/api/account/avatar', files:false, verified:true, administrator:false
+  });
+  const avatar = await get('/avatar',signedIn);
+  assert.equal(avatar.headers.get('cache-control'),'no-store');
+  assert.equal(avatar.headers.get('content-type'),'image/jpeg');
+  assert.equal((await avatar.arrayBuffer()).byteLength,4);
+  assert.equal(normalizedProfile({picture:'https://example.com/avatar'}).picture,undefined);
   assert.match((await callback(tx)).headers.get('location'), /failed$/);
   assert.equal((await post('/files', {name:'track.wav',content:'YQ=='}, session)).status, 403);
   assert.equal((await post('/sync/settings', {theme:'dark'}, session, 'PUT')).status, 428);
@@ -78,6 +97,7 @@ test('binds account data and file writes to a consumed issuer session', async t 
   assert.deepEqual(JSON.parse(calls.at(-1).body),{name:'track.wav',content:'YQ=='});
   await post('/logout',{},allowed);
   assert.equal((await get('/sync/settings',{headers:{Cookie:allowed}})).status, 401);
+  assert.equal((await get('/avatar',{headers:{Cookie:allowed}})).status, 401);
   remember = true;
   const remembered = await callback(await start(false));
   const durable = sessionFrom(remembered);

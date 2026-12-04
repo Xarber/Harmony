@@ -4,3 +4,4 @@ Original application code and branding are licensed AGPL-3.0-only; see LICENSE.
 Apple frameworks and SF Symbols are supplied by the operating system under their applicable terms.
 System SQLite is used through its public API. No third-party music, album artwork or lyrics are bundled.
 The optional generated QA fixtures are original synthesized tones and authored test lines.
+X-Center ID AccountOverview is adapted from Xarber/xcenter-id-sdk, commit 146c4fd9d49f18f8a15b114dcffe78e49038d7c7 (AGPL-3.0-only).

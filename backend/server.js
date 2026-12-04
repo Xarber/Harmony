@@ -10,6 +10,24 @@ const transactionCookie = '__Host-harmony-transaction';
 const idleSeconds = 14 * 24 * 60 * 60;
 const sessionCookie = '__Host-harmony-session';
 const opaque = () => randomBytes(32).toString('base64url');
+const pictureLimit = 2_000_000;
+
+export function normalizedProfile(claims) {
+  const field = key => typeof claims[key] === 'string' ? claims[key].trim().slice(0, 250) : '';
+  const givenName = field('given_name');
+  const familyName = field('family_name');
+  const username = field('preferred_username');
+  let picture;
+  try {
+    const url = new URL(claims.picture);
+    if (url.origin === issuer && !url.username && !url.password) picture = url.href;
+  } catch { /* Missing or invalid profile photo. */ }
+  return {
+    name: [givenName, familyName].filter(Boolean).join(' ') || field('name') || username || 'X-Center ID',
+    givenName, familyName, username, picture,
+    verified: claims.xcenter_verified === true, administrator: claims.xcenter_admin === true
+  };
+}
 const cookie = (name, value, seconds) =>
   `${name}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${seconds}`;
 
@@ -230,7 +248,31 @@ export function createAccountServer({origin, clientID, authorize, exchange, refr
         if (active && !bearer) res.setHeader('Set-Cookie', cookie(sessionCookie, sessionID, idleSeconds));
       }
       if (req.method === 'GET' && url.pathname === '/api/account') {
-        return json(200, active ? {signedIn: true, name: active.name, files: active.scopes.includes('files_write')} : {signedIn: false});
+        if (!active) return json(200, {signedIn: false});
+        const {picture, ...profile} = active.profile ?? {name: active.name};
+        return json(200, {signedIn: true, clientID, ...profile,
+          picture: picture ? '/api/account/avatar' : null, files: active.scopes.includes('files_write')});
+      }
+      if (req.method === 'GET' && url.pathname === '/api/account/avatar') {
+        if (!active) throw new RequestError(401, 'Sign in to X-Center ID.');
+        if (!active.profile?.picture) throw new RequestError(404, 'No profile picture.');
+        const reply = await upstream(active.profile.picture, {
+          headers: {Authorization: `Bearer ${active.accessToken}`}, redirect: 'error', signal: AbortSignal.timeout(6000)
+        });
+        const type = reply.headers.get('content-type')?.split(';')[0];
+        if (!reply.ok || !reply.body || !['image/jpeg', 'image/png', 'image/webp'].includes(type)) {
+          await reply.body?.cancel();
+          throw new RequestError(404, 'Profile picture unavailable.');
+        }
+        let size = 0;
+        const chunks = [];
+        for await (const chunk of reply.body) {
+          size += chunk.length;
+          if (size > pictureLimit) throw new RequestError(413, 'Profile picture too large.');
+          chunks.push(chunk);
+        }
+        res.writeHead(200, {'Content-Type': type});
+        return res.end(Buffer.concat(chunks));
       }
 
       const collection = /^\/api\/account\/sync\/(settings|records|native-records)$/.exec(url.pathname)?.[1];
@@ -310,7 +352,7 @@ async function start() {
       const {sub} = tokens.claims();
       const profile = await oidc.fetchUserInfo(config, tokens.access_token, sub);
       const scopes = (tokens.scope ?? 'openid').split(/\s+/);
-      return {sub, name: profile.name ?? profile.preferred_username ?? 'X-Center ID',
+      return {sub, profile: normalizedProfile(profile),
         accessToken: tokens.access_token, refreshToken: tokens.refresh_token, scopes, expiresIn: tokens.expires_in};
     }
   });

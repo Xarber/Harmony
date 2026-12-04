@@ -22,3 +22,5 @@ Read in order: [architecture](ARCHITECTURE.md), [feature status and roadmap](ROA
 - [Architecture decision](decisions/0001-native-local-first.md)
 
 There are no recorded repository ideas at initial retrieval: pending 0, approved 0, deferred 0. No private device collection was imported or automatically synchronized. The test fixture idea is confined to temporary test storage.
+
+- [X-Center ID AccountOverview](features/ACCOUNT_OVERVIEW.md)

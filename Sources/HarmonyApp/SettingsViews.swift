@@ -68,10 +68,24 @@ struct SettingsView: View {
     }
 
     private var accountSection: some View {
-        Section("X-Center ID") {
-            if model.account.profile?.signedIn == true {
-                Label(model.account.profile?.name ?? "Connected", systemImage: "person.crop.circle")
-                Link("Manage account and data", destination: URL(string: "https://id.xcenter.it/")!)
+        let session = model.account.profile
+        let profile = session?.signedIn == true ? OverviewProfile(
+            name: session?.name ?? "X-Center ID",
+            username: session?.username ?? "",
+            pictureData: model.account.pictureData,
+            verified: session?.verified ?? false,
+            administrator: session?.administrator ?? false
+        ) : nil
+        return AccountOverview(profile: profile, clientID: session?.clientID ?? "", signIn: {
+            try await model.account.connect()
+            revisions.removeAll()
+        }, signOut: {
+            try await model.account.signOut()
+            revisions.removeAll()
+        }) {
+            DisclosureGroup("Syncing options") {
+                Text("Private copies are stored in X-Center ID. Save individual audio files to X-Center Files.")
+                    .foregroundStyle(.secondary)
                 if model.account.profile?.files != true {
                     Button("Enable X-Center Files", systemImage: "folder.badge.plus") {
                         model.perform { try await model.account.connect(files: true); revisions.removeAll() }
@@ -109,17 +123,9 @@ struct SettingsView: View {
                         revisions.removeValue(forKey: "native-records")
                     }
                 }
-                Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right") {
-                    model.perform { try await model.account.signOut(); revisions.removeAll() }
-                }
-            } else {
-                Button("Sign in with X-Center ID", systemImage: "person.crop.circle") {
-                    model.perform { try await model.account.connect(); revisions.removeAll() }
-                }
-                Text("Use Harmony locally or connect to save selected settings and library records.").font(.caption)
             }
+            .disabled(model.account.working)
         }
-        .disabled(model.account.working)
     }
 
 }
